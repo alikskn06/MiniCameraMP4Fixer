@@ -1,0 +1,366 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MiniCameraMP4Fixer</string>
+
+    <!-- Tabs -->
+    <string name="tab_queue">Queue</string>
+    <string name="tab_settings">Settings</string>
+    <string name="tab_log">Log</string>
+
+    <!-- Engine and header -->
+    <string name="engine_mediacodec">MediaCodec</string>
+    <string name="engine_cpu">CPU</string>
+    <string name="engine_missing">FFmpeg Not Connected</string>
+    <string name="settings_summary_format">%1$s · %2$s · %3$s</string>
+    <string name="theme_toggle">Theme</string>
+    <string name="date_source_short_smart">Smart</string>
+    <string name="date_source_short_file">File</string>
+    <string name="date_source_short_embedded">Embedded</string>
+
+    <!-- Queue screen -->
+    <string name="queue_empty_title">Mini camera videos turn black in Google Photos; pick videos and convert them to fully playable MP4.</string>
+    <string name="btn_pick_videos">Select Videos</string>
+    <string name="btn_pick_folder">Select Folder</string>
+    <string name="hint_share_from_gallery">Tip: Share a video from Gallery → MiniCameraMP4Fixer to add it here.</string>
+    <string name="queue_summary_format">%1$d videos · %2$s</string>
+    <string name="btn_add">Add</string>
+    <string name="btn_clear">Clear</string>
+    <string name="btn_copy">Copy</string>
+    <string name="item_duration_size_format">%1$s · %2$s</string>
+    <string name="badge_rotate_format">%1$d°</string>
+    <string name="badge_date_format">Date: %1$s (%2$s)</string>
+    <string name="badge_date_source_file">file</string>
+    <string name="badge_date_source_embedded">embedded</string>
+    <string name="badge_range_full">Full-Range</string>
+    <string name="badge_range_limited">Limited</string>
+    <string name="badge_exif_ok">EXIF ✔</string>
+    <string name="status_pending">Queued</string>
+    <string name="status_running">Converting</string>
+    <string name="status_done">Done</string>
+    <string name="status_skipped">Skipped</string>
+    <string name="status_error">Error</string>
+    <string name="status_cancelled">Cancelled</string>
+    <string name="action_inspect">Inspect</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_open">Open</string>
+    <string name="action_share">Share</string>
+    <string name="item_speed_eta_format">%1$s · %2$s left</string>
+    <string name="item_progress_percent_format">%1$d%%</string>
+    <string name="bottom_progress_format">%1$d / %2$d done · %3$d%%</string>
+    <string name="btn_start">Start</string>
+    <string name="btn_stop">Stop</string>
+    <string name="msg_scanning">Scanning…</string>
+
+    <!-- Common buttons and dialogs -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="continue_btn">Continue</string>
+    <string name="engine_missing_title">FFmpeg engine not connected</string>
+    <string name="engine_missing_message">The GPL libx264 FFmpeg .aar file must be placed in android/app/libs/ and the app must be rebuilt.</string>
+    <string name="low_battery_title">Low battery</string>
+    <string name="low_battery_message">Battery is %1$d%% and not charging; the device may shut down during conversion. Continue?</string>
+
+    <!-- Notification -->
+    <string name="notif_channel_name">Conversion</string>
+    <string name="notif_channel_desc">Conversion progress notifications</string>
+    <string name="notif_title_format">Converting %1$d/%2$d</string>
+    <string name="notif_text_format">%1$s · %2$d%%</string>
+    <string name="notif_preparing">Preparing…</string>
+    <string name="notif_cancel">Cancel</string>
+
+    <!-- Snackbar messages -->
+    <string name="msg_no_videos_in_folder">No suitable videos found (scanned extensions: %1$s)</string>
+    <string name="msg_no_videos_selected">No suitable videos in the selected items</string>
+    <string name="msg_added_count">%1$d videos added to the queue</string>
+    <string name="msg_cache_cleared">Temporary cache cleared (%1$s)</string>
+    <string name="msg_settings_reset">Settings reset to defaults</string>
+    <string name="msg_low_space">Warning: estimated free space may be insufficient (need %1$s, available %2$s)</string>
+    <string name="msg_cancelled">Conversion cancelled</string>
+    <string name="msg_log_copied">Log copied</string>
+    <string name="msg_open_folder_failed">Could not open folder</string>
+    <string name="msg_output_folder_path">Folder: %1$s</string>
+    <string name="msg_conversion_started">Conversion started</string>
+    <string name="err_input_read">Could not read source file</string>
+    <string name="err_no_video_stream">No video stream found in source</string>
+    <string name="err_ffmpeg_failed">FFmpeg failed</string>
+    <string name="err_output_publish">Could not write to output folder (permission or space)</string>
+
+    <!-- Activity log -->
+    <string name="log_empty">No activity yet</string>
+    <string name="log_start_item">Started: %1$s</string>
+    <string name="log_done_item">Done: %1$s → %2$s (%3$s)</string>
+    <string name="log_skip_existing">Output already exists, skipped: %1$s</string>
+    <string name="log_error_item">Error: %1$s — %2$s</string>
+    <string name="log_cancelled">Cancelled by user</string>
+    <string name="log_hw_fallback">Hardware encoder failed, retrying with CPU (libx264)…</string>
+    <string name="log_copy_video">Video stream copied (no re-encode)</string>
+    <string name="log_gpu_unavailable">MediaCodec H.264 encoder not found, using CPU</string>
+    <string name="log_gpu_selected">GPU encoder selected (MediaCodec)</string>
+    <string name="log_remote_rotate_ignored">Container mode cannot rotate; video copied as-is</string>
+    <string name="log_verify_ok">Verification passed (EXIF ✔)</string>
+    <string name="log_verify_warn">Verification warning: %1$s</string>
+    <string name="log_remux_audio">Converting audio to AAC (container mode)</string>
+    <string name="log_enhance_audio">Audio enhancement enabled (highpass + loudnorm)</string>
+    <string name="log_summary">Summary: %1$d done, %2$d skipped, %3$d failed, %4$d cancelled</string>
+    <string name="log_probe_fallback">FFprobe unavailable, using MediaMetadataRetriever / RIFF reader</string>
+    <string name="log_metadata_date_missing">No usable date found, file date will be used</string>
+    <string name="log_processing_file">Processing %1$s (%2$s)</string>
+
+    <!-- Output verification -->
+    <string name="verify_no_video">No video stream in output</string>
+    <string name="verify_duration">Duration mismatch (source %1$s, output %2$s)</string>
+    <string name="verify_empty_size">Output size is 0</string>
+    <string name="verify_codec">Expected codec %1$s, found %2$s</string>
+    <string name="verify_pixfmt">Expected pixel format %1$s, found %2$s</string>
+    <string name="verify_range">Expected color range %1$s, found %2$s</string>
+    <string name="verify_samplerate">Expected sample rate %1$d Hz, found %2$d Hz</string>
+    <string name="verify_date">Date tag could not be verified</string>
+
+    <!-- Settings -->
+    <string name="settings_section_conversion">Conversion</string>
+    <string name="settings_section_date">Date &amp; Metadata</string>
+    <string name="settings_section_output">Files &amp; Output</string>
+    <string name="settings_section_app">Application</string>
+
+    <string name="setting_mode">Mode</string>
+    <string name="mode_sheet_title">Conversion Mode</string>
+    <string name="mode_sheet_compare_title">Faithful Retro vs Original Texture — Fast</string>
+    <string name="mode_sheet_compare_text">Faithful Retro (default) encodes on CPU with x264 -tune grain and keeps the original grain texture exactly; it is slower. Original Texture — Fast uses the GPU (MediaCodec) with a high bitrate; it is much faster and keeps the texture well, but not as faithfully as Faithful Retro and files may be larger.</string>
+    <string name="mode_cpu_locked">CPU-locked</string>
+    <string name="mode_retro_grain_name">Faithful Retro (-tune grain · CPU)</string>
+    <string name="mode_retro_grain_desc">Default. CPU x264 -tune grain, CRF 15, slow, high profile; stream-copies compatible H.264 sources.</string>
+    <string name="mode_retro_fast_name">Original Texture — Fast (GPU)</string>
+    <string name="mode_retro_fast_desc">MediaCodec at high bitrate (1080p ≈ 20 Mbps, scaled for 1440p) or libx264 CRF 14 slow; stream-copies compatible H.264 sources.</string>
+    <string name="mode_smart_name">Smart Mode</string>
+    <string name="mode_smart_desc">Stream-copies compatible H.264; otherwise GPU or libx264 CRF 16 slow.</string>
+    <string name="mode_quality_name">Maximum Visual Quality</string>
+    <string name="mode_quality_desc">Always re-encodes: GPU or libx264 CRF 14 slow.</string>
+    <string name="mode_balanced_name">Balanced Size</string>
+    <string name="mode_balanced_desc">Always re-encodes: GPU or libx264 CRF 18 medium.</string>
+    <string name="mode_lossless_name">Mathematically Lossless (Archive)</string>
+    <string name="mode_lossless_desc">libx264 CRF 0 veryslow. Very large files; Google Photos may not open them.</string>
+    <string name="mode_container_name">Remux Only (-c copy)</string>
+    <string name="mode_container_desc">No re-encode, moves streams into MP4; MJPEG/XviD video may stay black.</string>
+
+    <string name="setting_gpu">GPU / MediaCodec acceleration</string>
+    <string name="setting_gpu_desc">When off, libx264 (CPU) is always used. Kept separately from the mode.</string>
+    <string name="setting_gpu_locked_reason">Locked to CPU: %1$s never uses the GPU.</string>
+    <string name="setting_rotate">Default rotation</string>
+    <string name="setting_rotate_desc">Never rotates automatically; applies to every video without an override.</string>
+    <string name="setting_enhance_audio">Light audio enhancement</string>
+    <string name="setting_enhance_audio_desc">highpass=f=80 + loudnorm -16 LUFS, sample rate locked to a standard value. Off by default.</string>
+
+    <string name="setting_date_source">Date source</string>
+    <string name="date_source_smart">Smart (skip fake dates)</string>
+    <string name="date_source_file">File date</string>
+    <string name="date_source_embedded">Embedded (EXIF/MP4)</string>
+    <string name="setting_timezone">Time zone</string>
+    <string name="tz_system">System time zone</string>
+    <string name="setting_naming">File naming</string>
+    <string name="naming_original">Original name</string>
+    <string name="naming_date_prefix">Date_Name</string>
+    <string name="naming_original_hint">Sources that are already .mp4 are saved as &lt;name&gt;_duzeltilmis.mp4</string>
+    <string name="setting_copy_metadata">Copy all metadata</string>
+    <string name="setting_copy_metadata_desc">Make, model, artist, comment, description, location</string>
+    <string name="setting_write_file_date">Write file date if no date exists</string>
+    <string name="setting_write_file_date_desc">Uses the file last-modified time when the embedded date is missing</string>
+    <string name="setting_gphotos_fix">Google Photos UTC/TZ fix</string>
+    <string name="setting_gphotos_fix_desc">On by default so Google Photos reads the exact timezone. When off, artist/copyright show in Windows Properties as classic MP4 atoms (ISRC and TZ offset are omitted).</string>
+
+    <string name="setting_scan_subfolders">Scan subfolders</string>
+    <string name="setting_extra_exts">Include other extensions</string>
+    <string name="setting_extra_exts_desc">mov, mkv, wmv, mpg, mpeg, 3gp, flv, mts, m2ts, dv, mp4, m4v, ts, webm</string>
+    <string name="setting_skip_existing">Skip if output already exists</string>
+    <string name="setting_verify_output">FFprobe verification</string>
+    <string name="setting_output_folder">Output folder</string>
+    <string name="output_folder_value">Movies/MiniKameraMP4</string>
+    <string name="setting_after_action">Action when queue finishes</string>
+    <string name="after_none">Nothing</string>
+    <string name="after_sound">Play sound</string>
+    <string name="after_open_folder">Open folder</string>
+
+    <string name="setting_language">Language</string>
+    <string name="lang_auto">Automatic</string>
+    <string name="lang_tr">Türkçe</string>
+    <string name="lang_en">English</string>
+    <string name="setting_theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="setting_cache">Clear temporary cache</string>
+    <string name="setting_cache_desc">%1$s in use</string>
+    <string name="setting_reset">Reset to default settings</string>
+    <string name="setting_about">About</string>
+    <string name="about_title">About MiniCameraMP4Fixer</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_license">MIT License</string>
+    <string name="about_engine">FFmpeg engine: %1$s</string>
+    <string name="about_engine_connected">Connected</string>
+    <string name="about_engine_missing">Not connected (GPL AAR missing)</string>
+    <string name="about_github">GitHub repository</string>
+
+    <!-- Inspector dialog -->
+    <string name="inspector_title">Inspect</string>
+    <string name="inspector_source">Source</string>
+    <string name="inspector_output">Output</string>
+    <string name="inspector_output_missing">Not converted yet</string>
+    <string name="field_codec">Codec</string>
+    <string name="field_resolution">Resolution</string>
+    <string name="field_color_range">Color range</string>
+    <string name="field_fps">FPS</string>
+    <string name="field_audio">Audio</string>
+    <string name="field_audio_rate">Sample rate</string>
+    <string name="field_duration">Duration</string>
+    <string name="field_size">Size</string>
+    <string name="field_date">Date</string>
+    <string name="field_date_source">Date source</string>
+    <string name="field_camera">Camera</string>
+    <string name="field_artist">Artist</string>
+    <string name="field_location">Location</string>
+    <string name="field_rotation">Rotation</string>
+    <string name="inspector_rotate_override">Rotation override for this video</string>
+    <string name="rotate_default_option">Default (%1$d°)</string>
+    <string name="value_unknown">—</string>
+    <string name="range_full">Full-Range</string>
+    <string name="range_limited">Limited (TV)</string>
+
+    <!-- Completion summary dialog -->
+    <string name="summary_title">Conversion Summary</string>
+    <string name="summary_success">Done</string>
+    <string name="summary_skipped">Skipped</string>
+    <string name="summary_error">Failed</string>
+    <string name="summary_cancelled">Cancelled</string>
+    <string name="summary_total_size">Total: %1$s → %2$s (%3$s)</string>
+    <string name="summary_size_delta_plus">+%1$d%%</string>
+    <string name="summary_size_delta_minus">-%1$d%%</string>
+    <string name="summary_size_delta_zero">0%</string>
+    <string name="summary_elapsed">Elapsed: %1$s</string>
+    <string name="btn_open_folder">Open Folder</string>
+    <string name="btn_share_all">Share All</string>
+    <string name="btn_done">Done</string>
+
+    <!-- Storage, output folder, SD card -->
+    <string name="storage_internal_label">Internal storage</string>
+    <string name="storage_sd_label_format">SD card (%1$s)</string>
+    <string name="err_output_tree_permission">Output folder permission was revoked. Select the output folder again in Settings.</string>
+    <string name="err_sd_card_unavailable">SD card is not available (removed or unmounted). Insert the card or choose another output folder.</string>
+    <string name="err_fat32_limit">Output is larger than 4 GB and cannot be written to a FAT32 SD card.</string>
+    <string name="msg_fat32_warning">Estimated output is over 4 GB; FAT32 SD cards cannot store files larger than 4 GB.</string>
+    <string name="msg_output_space_low">Warning: output storage may run out of space (need %1$s, available %2$s)</string>
+    <string name="log_sd_date_taken_note">Note: saving directly to a folder via SAF cannot set MediaStore DATE_TAKEN; the gallery may sort the file by the date it was added.</string>
+    <string name="msg_sd_date_taken_note">SD card note: DATE_TAKEN cannot be set through SAF; the file will be listed with the date it was added.</string>
+    <string name="msg_sd_card_hint">SD card tip: To write large files directly to the SD card, choose the card folder as the output folder and keep the card inserted during conversion.</string>
+    <string name="btn_select_output_folder">Select Output Folder</string>
+    <string name="btn_reset_output_folder">Reset to Default</string>
+    <string name="output_folder_default_desc">Default: Movies/MiniKameraMP4</string>
+    <string name="output_folder_custom_desc">Files are written directly to the selected folder (SAF, 64 KB stream copy).</string>
+    <string name="output_folder_permission_missing">Permission lost; select the folder again</string>
+    <string name="msg_output_folder_selected">Output folder: %1$s</string>
+    <string name="msg_output_folder_cleared">Output folder reset to default (Movies/MiniKameraMP4)</string>
+    <string name="msg_output_folder_permission_lost">Output folder permission was lost; please select it again.</string>
+
+    <!-- Background, timeouts, notifications -->
+    <string name="log_fgs_timeout">Android stopped the background task (time limit reached). Partial output was deleted; start the conversion again.</string>
+    <string name="err_fgs_timeout">Stopped by the system time limit</string>
+    <string name="notif_timeout_title">Conversion stopped</string>
+    <string name="notif_timeout_text">Android stopped the background task (time limit reached). Partial output was deleted; you can start again.</string>
+    <string name="notif_text_progress_format">%1$s · %2$d%% · %3$s · %4$s left</string>
+
+    <!-- Conflict policy and original deletion -->
+    <string name="log_conflict_renamed">Name already exists, saved as: %1$s → %2$s</string>
+    <string name="log_overwrite">Existing output will be overwritten: %1$s</string>
+    <string name="log_original_deleted">Original deleted after verification: %1$s</string>
+    <string name="log_original_delete_failed">Could not delete original (no delete permission): %1$s</string>
+    <string name="log_original_keep_unverified">Original kept: output could not be fully verified (%1$s)</string>
+    <string name="setting_conflict_policy">If output already exists</string>
+    <string name="conflict_policy_rename">Rename (_1, _2, …)</string>
+    <string name="conflict_policy_skip">Skip</string>
+    <string name="conflict_policy_overwrite">Overwrite</string>
+    <string name="conflict_policy_rename_desc">Existing file is kept; the new file is saved as name_1.mp4, name_2.mp4, name_3.mp4…</string>
+    <string name="conflict_policy_skip_desc">The video is skipped when the output name already exists.</string>
+    <string name="conflict_policy_overwrite_desc">Existing file with the same name is replaced.</string>
+    <string name="setting_delete_original">Delete original after verification</string>
+    <string name="setting_delete_original_desc">Deletes the source only when conversion and output verification are 100% successful and SAF delete permission exists.</string>
+    <string name="delete_original_warning_title">Delete Original?</string>
+    <string name="delete_original_warning_message">When enabled, the original video is deleted after a fully verified conversion. This cannot be undone. Continue?</string>
+    <string name="delete_original_confirm_title">Second Confirmation</string>
+    <string name="delete_original_confirm_message">Original videos will be permanently deleted after verification. Are you sure?</string>
+    <string name="btn_delete_original_confirm">Delete Original</string>
+
+    <!-- Quick settings, battery, screen -->
+    <string name="settings_section_quick">Quick Settings</string>
+    <string name="quick_toggle_theme">Change Theme</string>
+    <string name="quick_toggle_theme_desc">Cycles Dark → Light → System.</string>
+    <string name="quick_battery">Battery optimization</string>
+    <string name="quick_battery_desc">Allow background conversion without battery restrictions (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).</string>
+    <string name="battery_opt_title">Battery optimization</string>
+    <string name="battery_opt_message">HyperOS/MIUI may kill it in the background. Disable battery optimization for this app so the conversion is not interrupted.</string>
+    <string name="btn_open_battery_settings">Open Battery Settings</string>
+    <string name="setting_keep_screen_on">Keep screen on</string>
+    <string name="setting_keep_screen_on_desc">Keeps screen on while converting.</string>
+
+    <!-- Manual date, shift, sorting -->
+    <string name="date_source_manual">Manual date</string>
+    <string name="date_source_short_manual">Manual</string>
+    <string name="badge_date_source_manual">manual</string>
+    <string name="setting_manual_date">Manual date &amp; time</string>
+    <string name="manual_date_unset">Not set</string>
+    <string name="btn_pick_date">Pick Date</string>
+    <string name="btn_pick_time">Pick Time</string>
+    <string name="setting_date_offset">Date shift (± hours)</string>
+    <string name="setting_date_offset_desc">Shifts the resolved date by the given hours (+24 = +1 day, -3 = -3 hours).</string>
+    <string name="date_offset_value_format">%1$+d h</string>
+    <string name="btn_reset">Reset</string>
+    <string name="setting_queue_sort">Sort Queue</string>
+    <string name="queue_sort_added">Added order</string>
+    <string name="queue_sort_name_asc">Name (A→Z)</string>
+    <string name="queue_sort_name_desc">Name (Z→A)</string>
+    <string name="queue_sort_date_asc">Date (oldest first)</string>
+    <string name="queue_sort_date_desc">Date (newest first)</string>
+    <string name="queue_sort_size_desc">Size (largest first)</string>
+
+    <!-- Retry, error report, recovery, command preview, quick test -->
+    <string name="btn_retry_failed">Retry Failed</string>
+    <string name="btn_error_report">Copy Error Report</string>
+    <string name="msg_error_report_copied">Error report copied</string>
+    <string name="msg_error_report_empty">No failed items</string>
+    <string name="msg_retry_none">No failed items to retry</string>
+    <string name="msg_retry_count">%1$d failed items re-queued</string>
+    <string name="report_title">Failed items (%1$d):</string>
+    <string name="report_line_format">%1$d. %2$s — %3$s</string>
+    <string name="report_note_format">   Note: %1$s</string>
+    <string name="btn_recover_queue">Restore Queue</string>
+    <string name="queue_recovery_title">Restore Queue</string>
+    <string name="queue_recovery_message">%1$d previously queued videos were found. Restore them?</string>
+    <string name="queue_recovery_none">No restorable queue found.</string>
+    <string name="queue_recovery_done">%1$d videos restored</string>
+    <string name="queue_recovery_partial">%1$d of %2$d videos restored (permission lost for the rest)</string>
+    <string name="msg_recovered_queue">%1$d queued videos restored</string>
+    <string name="setting_queue_recovery_desc">Saves queued file URIs with persisted permission so an interrupted session can be restored.</string>
+    <string name="btn_preview_command">Show FFmpeg Command</string>
+    <string name="command_preview_title">FFmpeg Command Preview</string>
+    <string name="command_preview_output">Target file: %1$s</string>
+    <string name="command_preview_note">Preview only; the FFmpeg engine is not required.</string>
+    <string name="btn_quick_test">5s Test</string>
+    <string name="quick_test_title">Quick Test Conversion</string>
+    <string name="quick_test_message">Converts only the first %1$d seconds of this video to a separate test file (&lt;name&gt;_test.mp4).</string>
+    <string name="quick_test_start">Start Test</string>
+    <string name="msg_quick_test_started">%1$d-second test conversion started</string>
+    <string name="log_test_started">Quick %1$d s test: %2$s</string>
+    <string name="log_quick_test_done">Test output: %1$s</string>
+    <string name="msg_test_engine_missing">FFmpeg engine not connected; the quick test cannot run.</string>
+
+    <!-- Part 2 UI additions -->
+    <string name="sd_card_picker_hint">If the SD card is hidden in the picker, tap ⋮ → Show internal/external storage</string>
+    <string name="btn_scan_last_folder">Scan Last Folder</string>
+    <string name="quick_gpu_label">GPU acceleration</string>
+    <string name="queue_recover_banner_format">Restore %1$d remaining videos</string>
+    <string name="msg_output_folder_permission_denied">Persistent permission for the output folder could not be granted; please select the folder again.</string>
+    <string name="msg_source_folder_permission_denied">Persistent read permission for the source folder could not be granted; continuing with session access.</string>
+    <string name="msg_command_copied">FFmpeg command copied</string>
+    <string name="battery_status_unrestricted">Unrestricted</string>
+    <string name="battery_status_restricted">Restricted</string>
+    <string name="quick_toggle_expand">Toggle quick settings</string>
+    <string name="output_folder_sd_note">On an SD card DATE_TAKEN may not update; date tags inside the MP4 are always written.</string>
+</resources>

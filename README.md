@@ -2,7 +2,7 @@
 
 **Türkçe** · [English](README.en.md)
 
-**v1.0.0** · Mini / retro kameralarla çekilen **.avi** videoları her yerde açılan **MP4 (H.264 + AAC)** biçimine çeviren, tamamen Türkçe arayüzlü, taşınabilir (portable) masaüstü uygulaması.
+**v1.1.0** · Mini / retro kameralarla çekilen **.avi** videoları her yerde açılan **MP4 (H.264 + AAC)** biçimine çeviren, tamamen Türkçe arayüzlü, taşınabilir (portable) masaüstü uygulaması.
 
 ## Sorun / Çözüm
 
@@ -135,6 +135,7 @@ ui/
   inspector.py           Teknik Bilgi & EXIF Denetleyici penceresi
 tests/
   test_command.py        FFmpeg komut kuralları + metadata / tarih / dosya zamanı testleri
+android/                 Android sürümü (Kotlin + Jetpack Compose Material 3, TR/EN, FFmpeg AAR bağlanır)
 ```
 
 Çalışma zamanında (repoya girmez): `tools\` (FFmpeg, FFprobe, ExifTool), `dist\` (EXE), `MP4_Duzeltildi\` (varsayılan çıktı klasörü), `build\` (PyInstaller ara çıktıları).
@@ -159,6 +160,52 @@ tests/
 - ExifTool, RIFF AVI dosyalarına yazamaz (okuyabilir). Bu yüzden AVI kaynaklı metadata okunur ve MP4'e aktarılır; kaynak dosyanın kendisi hiçbir zaman değiştirilmez.
 - ExifTool'un `-@` argfile biçimi her satırı tek argüman olarak alır ve tırnakları kaldırmaz; bu nedenle argümanlar tırnaksız, UTF-8, satır başına tek argüman olarak yazılır (Türkçe karakterli ve boşluklu yollar sorunsuz çalışır).
 - Araç kaynakları: FFmpeg (https://www.gyan.dev/ffmpeg/builds/), ExifTool (https://exiftool.org).
+
+---
+
+## Android Sürümü (`android/`)
+
+PC sürümüyle **aynı dönüşüm motorunu** kullanan, Material 3 tasarımlı, çevrimdışı çalışan Android uygulaması `android/` klasöründedir (Kotlin + Jetpack Compose, minSdk 26, `applicationId = com.albus.minicameramp4fixer`). **v1.1.0**
+
+### Aynı dönüşüm motoru ve modlar
+
+- **7 mod:** `Birebir Retro — En Sadık Doku (-tune grain · CPU)` (varsayılan), `Orijinal Doku — Hızlı` (`h264_mediacodec` GPU; bir dosyada hata verirse yarım çıktı silinir ve **tek sefer** otomatik `libx264` fallback), `Akıllı Mod`, `Maksimum Görsel Kalite`, `Dengeli Boyut`, `Matematiksel Kayıpsız (Arşiv)` (CRF 0, `-profile:v high` eklenmez) ve `Sadece Kapsayıcı Değiştir (-c copy)`.
+- **Kırpma / ölçekleme yok:** Orijinal çözünürlük, en-boy oranı ve FPS korunur; tek piksel boyutlarda 1 piksellik siyah `pad` eklenir. Döndürme isteğe bağlıdır (0/90/180/270; otomatik döndürme yok).
+- **`yuvj*` → TV dönüşümü:** full-range (`pc` / `yuvj*`) kaynaklar `color_range tv` + `yuv420p` çıktıya dönüştürülür.
+- **Takılmasız ileri sarma:** 1 saniyelik keyframe (`-g`) ve `-avoid_negative_ts make_zero`.
+- **Ses iyileştirme:** `highpass=f=80` + `loudnorm=I=-16:TP=-1.5:LRA=11`; örnekleme hızı standart Hz değerine (32000 / 44100 / 48000) kilitlenir. Sessiz videolarda `-an`.
+- **Tarih & metadata:** ExifTool yoktur; FFprobe + hafif Kotlin RIFF/AVI okuyucusu (`LIST/INFO`, `IDIT`, `strh`/`strf`) + MediaMetadataRetriever/MediaExtractor kullanılır. `smart` / `file` / `embedded` / `elle` tarih kaynağı, sahte fabrika tarihi atlama (`2010-06-29 00:00:00`, yıl < 2018), Google Fotoğraflar UTC/TZ düzeltmesi (`creation_time` UTC + `com.apple.quicktime.creationdate` yerel ofset), `-map_metadata` belirteçlerinde asla `?` kullanılmaması ve FFprobe doğrulaması (EXIF ✔ / uyarı) aynen uygulanır.
+
+### Arayüz ve pratik özellikler
+
+- **3 sekme:** `Kuyruk / Ayarlar / Günlük`; üst barda **Güneş/Ay** tema düğmesi (Koyu / Açık / Sistem).
+- **Daraltılabilir Hızlı Ayarlar kartı:** mod, çıktı klasörü, döndürme, tarih kaynağı, GPU kilidi (yalnızca CPU modlarında otomatik kapalı) ve hafif ses iyileştirme tek yerde.
+- **Sıralı çakışma çözümü:** Yeniden adlandır (varsayılan: `ad_1.mp4`, `ad_2.mp4`, `ad_3.mp4`…), Atla veya Üzerine yaz.
+- **Özel çıktı klasörü / SD kart:** SAF ağaç seçici (`OpenDocumentTree`) ve `takePersistableUriPermission` ile kalıcı okuma+yazma; SD kartta doğrudan okuma/yazma, "Varsayılana Sıfırla: Movies/MiniKameraMP4". (SD kartta `DATE_TAKEN` güncellenmeyebilir; MP4 içi tarih etiketleri her zaman yazılır.)
+- **Galeriden Paylaş:** `ACTION_SEND` / `ACTION_SEND_MULTIPLE` ile video doğrudan kuyruğa eklenir; Video Seç / Klasör Seç SAF (`OpenDocument`) ile çalışır, klasör ağacı DocumentsContract cursor ile taranır.
+- **Tarih araçları:** `± saat` kaydırma, elle tarih/saat seçimi (platform tarih/saat diyalogları), `Tarih_Ad` adlandırma.
+- **FFmpeg komut önizleme + 5 sn test:** İncele diyaloğunda komutun tamamı (hedef ad + Kopyala) ve ilk 5 saniyeyi `<ad>_test.mp4` olarak çeviren test dönüştürmesi.
+- **Kuyruk:** hatalıları tekrar dene, kuyruk kurtarma ("Kalan X videoyu geri yükle"), sıralama (Eklenme/Ad/Tarih/Boyut), küçük resim önbelleği.
+- **İsteğe bağlı doğrulama sonrası orijinali silme:** Yalnızca dönüştürme ve doğrulama %100 başarılıysa ve SAF silme izni varsa kaynak silinir (iki adımlı onay).
+- **Arka plan, pil ve API 35:** Dönüştürme foreground serviste (`dataSync` + `WakeLock`, `stopWithTask="false"`) sürer; API 35 için `onTimeout` ele alınır, bildirimden iptal edilebilir. Pil optimizasyonu durumu gösterilir ve izin/ayarlar zincirine yönlendirilir; API 33+ bildirim izni istenir (reddedilse de dönüşüm sürer). "Ekranı açık tut" yalnızca aktif dönüşümde etkir.
+- **Çift dilli:** Sistem dili Türkçe ise **MiniKameraMP4Fixer**, diğer dillerde **MiniCameraMP4Fixer** adıyla açılır (Otomatik / Türkçe / English; Android 13+ `LocaleManager`, Android 8–12 `attachBaseContext` + recreate).
+- **Çıktı konumu:** `Movies/MiniKameraMP4/` (Android 10+ MediaStore `IS_PENDING` + `DATE_TAKEN`; Android 8–9 doğrudan dosya + medya taraması). Orijinal dosyaya asla dokunulmaz; kaynak zaten `.mp4` ise `<ad>_duzeltilmis.mp4` üretilir.
+- **Kurulum:** GitHub **Releases** sayfasındaki APK'yı kurun (`*.apk` dosyaları repoda tutulmaz).
+
+### Lisans notu (ÖNEMLİ)
+
+- Bu projenin **kaynak kodu MIT** lisanslıdır ([LICENSE](LICENSE)).
+- Ancak **`libx264` içeren `ffmpeg-kit-full-gpl` AAR'sı gömülerek derlenen hazır Android APK**, **GPL-3.0** lisanslı bileşen içerir; APK'yı dağıtırken GPL-3.0 yükümlülükleri geçerlidir.
+- Üst kaynak: `https://github.com/ffmpegkit-maintained/ffmpeg` — `.aar` dosyası repoya **eklenmez** (`.gitignore`), derleme sırasında `android/app/libs/` içine konur.
+
+### Derleme adımları
+
+1. `android/` klasörünü **Android Studio**'da açın.
+2. `ffmpegkit-maintained` **full-gpl** `.aar` dosyasını (ör. `ffmpeg-kit-full-gpl-<sürüm>-arm64-v8a-x86_64.aar`) `android/app/libs/` klasörüne koyun.
+3. **Sync** edin: `app/build.gradle.kts` içindeki `fileTree(libs)` AAR'ı otomatik alır; `com.arthenica:smart-exception-java` (AAR'ın zorunlu bağımlılığı) Maven Central'dan çözülür.
+4. **Build APK** / **Generate Signed APK** ile derleyin.
+
+AAR yoksa uygulama çökmez: üst barda "FFmpeg Bağlı Değil" rozeti görünür ve dönüştürme başlatılmaz (`StubFfmpegRunner` güvenli yedeği). AAR yalnızca `arm64-v8a` + `x86_64` içerir; desteklenmeyen ABI'de yerel kütüphane yüklenemezse motor yine çökmeden devre dışı kalır.
 
 ---
 

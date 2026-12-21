@@ -6,7 +6,7 @@
 
 
 
-\*\*v1.0.0\*\* · Portable Windows desktop app that converts mini / retro camera \*\*.avi\*\* videos into universally playable \*\*MP4 (H.264 + AAC)\*\* files while preserving grain texture, EXIF/GPS metadata, and file timestamps. \*(Note: The application UI is currently in Turkish.)\*
+\*\*v1.1.0\*\* · Portable Windows desktop app that converts mini / retro camera \*\*.avi\*\* videos into universally playable \*\*MP4 (H.264 + AAC)\*\* files while preserving grain texture, EXIF/GPS metadata, and file timestamps. \*(Note: The application UI is currently in Turkish.)\*
 
 
 
@@ -272,6 +272,8 @@ tests/
 
 &#x20; test\_command.py        FFmpeg command rules + metadata / date / file-time tests
 
+android/                 Android version (Kotlin + Jetpack Compose Material 3, TR/EN, links FFmpeg AAR)
+
 ```
 
 
@@ -332,3 +334,48 @@ Generated at runtime (ignored by Git): `tools\\` (FFmpeg, FFprobe, ExifTool), `d
 
 Licensed under the \*\*MIT License\*\* — see \[LICENSE](LICENSE) for details.
 
+---
+
+## Android Version (`android/`)
+
+The offline Android app lives in `android/` (Kotlin + Jetpack Compose, Material 3, minSdk 26, `applicationId = com.albus.minicameramp4fixer`) and uses the **same conversion engine** as the Windows app. **v1.1.0**
+
+### Same conversion engine & modes
+
+- **7 modes:** `Birebir Retro — En Sadık Doku (-tune grain · CPU)` (default), `Orijinal Doku — Hızlı` (`h264_mediacodec` GPU; if a file fails, the partial output is deleted and the file is retried **once** with `libx264`), `Akıllı Mod` (Smart), `Maksimum Görsel Kalite`, `Dengeli Boyut`, `Matematiksel Kayıpsız (Arşiv)` (CRF 0, never adds `-profile:v high`) and `Sadece Kapsayıcı Değiştir (-c copy)`.
+- **No cropping / scaling:** original resolution, aspect ratio and FPS are preserved; odd dimensions get a one-pixel `pad`. Rotation is optional (0/90/180/270, never automatic).
+- **`yuvj*` → TV conversion:** full-range (`pc` / `yuvj*`) sources are converted to `color_range tv` + `yuv420p`.
+- **Smooth seeking:** 1-second keyframe (`-g`) and `-avoid_negative_ts make_zero`.
+- **Audio enhancement:** `highpass=f=80` + `loudnorm=I=-16:TP=-1.5:LRA=11`; the sample rate is locked to a standard Hz value (32000 / 44100 / 48000). Silent videos use `-an`.
+- **Date & metadata:** No ExifTool; FFprobe + a lightweight Kotlin RIFF/AVI reader (`LIST/INFO`, `IDIT`, `strh`/`strf`) + MediaMetadataRetriever/MediaExtractor. `smart` / `file` / `embedded` / manual date sources, fake factory date skipping (`2010-06-29 00:00:00`, year < 2018), Google Photos UTC/TZ fix (`creation_time` UTC + `com.apple.quicktime.creationdate` with local offset), never using `?` in `-map_metadata` specifiers and FFprobe verification (EXIF ✔ / warning).
+
+### UI & practical features
+
+- **3 tabs:** `Queue / Settings / Log`; a **Sun/Moon** theme toggle in the top bar (Dark / Light / System).
+- **Collapsible Quick Settings card:** mode, output folder, rotation, date source, GPU switch (auto-off on CPU-only modes) and light audio enhancement in one place.
+- **Sequential conflict handling:** Rename (default: `name_1.mp4`, `name_2.mp4`, `name_3.mp4`…), Skip or Overwrite.
+- **Custom output folder / SD card:** SAF tree picker (`OpenDocumentTree`) with read+write persistable permission via `takePersistableUriPermission`; direct read/write on SD cards, "Reset to Default: Movies/MiniKameraMP4".
+- **Share from Gallery:** `ACTION_SEND` / `ACTION_SEND_MULTIPLE` queues videos directly; Select Videos / Select Folder use SAF (`OpenDocument`) and folder trees are scanned with DocumentsContract cursors.
+- **Date tools:** `± hours` shift, manual date/time picker (platform date/time dialogs), `Date_Name` naming.
+- **FFmpeg command preview + 5-second test:** the Inspect dialog shows the full command (target name + Copy) and converts the first 5 seconds into `<name>_test.mp4`.
+- **Queue:** retry failed items, queue recovery ("Restore X remaining videos"), sorting (Added/Name/Date/Size), thumbnail cache.
+- **Optional delete-original-after-verify:** the source is deleted only when conversion and verification succeed 100% and SAF delete permission exists (two-step confirmation).
+- **Background, battery and API 35:** conversions run in a foreground service (`dataSync` + `WakeLock`, `stopWithTask="false"`); `onTimeout` is handled for API 35 and conversion can be cancelled from the notification. The battery optimization status is shown and the app routes to the battery settings; API 33+ notification permission is requested (conversion continues if denied). "Keep Screen On" only applies during an active conversion.
+- **Bilingual:** the app is called **MiniKameraMP4Fixer** when the system language is Turkish and **MiniCameraMP4Fixer** otherwise (Automatic / Türkçe / English; Android 13+ `LocaleManager`, Android 8–12 `attachBaseContext` + recreate).
+- **Output location:** `Movies/MiniKameraMP4/` (Android 10+ MediaStore `IS_PENDING` + `DATE_TAKEN`; Android 8–9 direct file + media scan). Source files are never modified; `.mp4` sources are written as `<name>_duzeltilmis.mp4`.
+- **Install:** install the APK from GitHub **Releases** (`*.apk` files are not committed).
+
+### License note (IMPORTANT)
+
+- The **source code** of this project is licensed under **MIT** ([LICENSE](LICENSE)).
+- However, **prebuilt Android APKs compiled with the `ffmpeg-kit-full-gpl` AAR (`libx264`) contain a GPL-3.0 component**; GPL-3.0 obligations apply when distributing those APKs.
+- Upstream source: `https://github.com/ffmpegkit-maintained/ffmpeg` — the `.aar` file is **not** committed (`.gitignore`); it is placed into `android/app/libs/` at build time.
+
+### Build steps
+
+1. Open the `android/` folder in **Android Studio**.
+2. Put the `ffmpegkit-maintained` **full-gpl** `.aar` (e.g. `ffmpeg-kit-full-gpl-<version>-arm64-v8a-x86_64.aar`) into `android/app/libs/`.
+3. **Sync** Gradle: the `fileTree(libs)` dependency in `app/build.gradle.kts` picks the AAR up automatically; `com.arthenica:smart-exception-java` (a required dependency of the AAR) is resolved from Maven Central.
+4. Build with **Build APK** / **Generate Signed APK**.
+
+Without the AAR the app never crashes: the top bar shows "FFmpeg Not Connected" and conversion is not started (`StubFfmpegRunner` fallback). The AAR ships only `arm64-v8a` + `x86_64`; on an unsupported ABI the engine simply stays disabled instead of crashing.

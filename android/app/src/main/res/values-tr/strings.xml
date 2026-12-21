@@ -1,0 +1,366 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MiniKameraMP4Fixer</string>
+
+    <!-- Sekmeler -->
+    <string name="tab_queue">Kuyruk</string>
+    <string name="tab_settings">Ayarlar</string>
+    <string name="tab_log">Günlük</string>
+
+    <!-- Motor ve üst bar -->
+    <string name="engine_mediacodec">MediaCodec</string>
+    <string name="engine_cpu">CPU</string>
+    <string name="engine_missing">FFmpeg Bağlı Değil</string>
+    <string name="settings_summary_format">%1$s · %2$s · %3$s</string>
+    <string name="theme_toggle">Tema</string>
+    <string name="date_source_short_smart">Akıllı</string>
+    <string name="date_source_short_file">Dosya</string>
+    <string name="date_source_short_embedded">Gömülü</string>
+
+    <!-- Kuyruk ekranı -->
+    <string name="queue_empty_title">Mini kamera videoları Google Fotoğraflar\'da siyah kalır; videoları seçip sorunsuz oynatılan MP4\'e dönüştürün.</string>
+    <string name="btn_pick_videos">Video Seç</string>
+    <string name="btn_pick_folder">Klasör Seç</string>
+    <string name="hint_share_from_gallery">İpucu: Galeri\'den videoyu MiniKameraMP4Fixer ile paylaşarak da ekleyebilirsiniz →</string>
+    <string name="queue_summary_format">%1$d video · %2$s</string>
+    <string name="btn_add">Ekle</string>
+    <string name="btn_clear">Temizle</string>
+    <string name="btn_copy">Kopyala</string>
+    <string name="item_duration_size_format">%1$s · %2$s</string>
+    <string name="badge_rotate_format">%1$d°</string>
+    <string name="badge_date_format">Tarih: %1$s (%2$s)</string>
+    <string name="badge_date_source_file">dosya</string>
+    <string name="badge_date_source_embedded">gömülü</string>
+    <string name="badge_range_full">Full-Range</string>
+    <string name="badge_range_limited">Sınırlı</string>
+    <string name="badge_exif_ok">EXIF ✔</string>
+    <string name="status_pending">Bekliyor</string>
+    <string name="status_running">Dönüştürülüyor</string>
+    <string name="status_done">Tamamlandı</string>
+    <string name="status_skipped">Atlandı</string>
+    <string name="status_error">Hata</string>
+    <string name="status_cancelled">İptal</string>
+    <string name="action_inspect">İncele</string>
+    <string name="action_remove">Kaldır</string>
+    <string name="action_open">Aç</string>
+    <string name="action_share">Paylaş</string>
+    <string name="item_speed_eta_format">%1$s · kalan %2$s</string>
+    <string name="item_progress_percent_format">%%%1$d</string>
+    <string name="bottom_progress_format">%1$d / %2$d tamamlandı · %%%3$d</string>
+    <string name="btn_start">Başlat</string>
+    <string name="btn_stop">Durdur</string>
+    <string name="msg_scanning">Taranıyor…</string>
+
+    <!-- Ortak butonlar ve diyaloglar -->
+    <string name="ok">Tamam</string>
+    <string name="cancel">İptal</string>
+    <string name="close">Kapat</string>
+    <string name="continue_btn">Devam Et</string>
+    <string name="engine_missing_title">FFmpeg motoru bağlı değil</string>
+    <string name="engine_missing_message">GPL libx264 FFmpeg .aar dosyası android/app/libs/ içine eklenmeli ve uygulama yeniden derlenmelidir.</string>
+    <string name="low_battery_title">Düşük pil</string>
+    <string name="low_battery_message">Pil %1$d%% ve şarjda değil; dönüştürme sırasında cihaz kapanabilir. Devam edilsin mi?</string>
+
+    <!-- Bildirim -->
+    <string name="notif_channel_name">Dönüştürme</string>
+    <string name="notif_channel_desc">Dönüştürme ilerleme bildirimleri</string>
+    <string name="notif_title_format">Dönüştürülüyor %1$d/%2$d</string>
+    <string name="notif_text_format">%1$s · %%%2$d</string>
+    <string name="notif_preparing">Hazırlanıyor…</string>
+    <string name="notif_cancel">İptal</string>
+
+    <!-- Kısa mesajlar -->
+    <string name="msg_no_videos_in_folder">Uygun video bulunamadı (taranan uzantılar: %1$s)</string>
+    <string name="msg_no_videos_selected">Seçilen öğelerde uygun video yok</string>
+    <string name="msg_added_count">%1$d video kuyruğa eklendi</string>
+    <string name="msg_cache_cleared">Geçici önbellek temizlendi (%1$s)</string>
+    <string name="msg_settings_reset">Varsayılan ayarlara dönüldü</string>
+    <string name="msg_low_space">Uyarı: Tahmini boş alan yetersiz olabilir (%1$s gerekli, %2$s mevcut)</string>
+    <string name="msg_cancelled">Dönüştürme iptal edildi</string>
+    <string name="msg_log_copied">Günlük kopyalandı</string>
+    <string name="msg_open_folder_failed">Klasör açılamadı</string>
+    <string name="msg_output_folder_path">Klasör: %1$s</string>
+    <string name="msg_conversion_started">Dönüştürme başladı</string>
+    <string name="err_input_read">Kaynak dosya okunamadı</string>
+    <string name="err_no_video_stream">Kaynakta video akışı bulunamadı</string>
+    <string name="err_ffmpeg_failed">FFmpeg hatası</string>
+    <string name="err_output_publish">Çıktı klasörüne yazılamadı (izin veya alan)</string>
+
+    <!-- İşlem günlüğü -->
+    <string name="log_empty">Henüz işlem yok</string>
+    <string name="log_start_item">Başladı: %1$s</string>
+    <string name="log_done_item">Tamamlandı: %1$s → %2$s (%3$s)</string>
+    <string name="log_skip_existing">Çıktı zaten var, atlandı: %1$s</string>
+    <string name="log_error_item">Hata: %1$s — %2$s</string>
+    <string name="log_cancelled">Kullanıcı iptal etti</string>
+    <string name="log_hw_fallback">Donanım kodlayıcı hata verdi, CPU (libx264) ile yeniden deneniyor…</string>
+    <string name="log_copy_video">Video akışı kopyalanıyor (yeniden kodlama yok)</string>
+    <string name="log_gpu_unavailable">MediaCodec H.264 kodlayıcı bulunamadı, CPU kullanılacak</string>
+    <string name="log_gpu_selected">GPU kodlayıcı seçildi (MediaCodec)</string>
+    <string name="log_remote_rotate_ignored">Kapsayıcı modunda döndürme uygulanamaz, video olduğu gibi kopyalanıyor</string>
+    <string name="log_verify_ok">Doğrulama başarılı (EXIF ✔)</string>
+    <string name="log_verify_warn">Doğrulama uyarısı: %1$s</string>
+    <string name="log_remux_audio">Ses AAC\'ye çevriliyor (kapsayıcı modu)</string>
+    <string name="log_enhance_audio">Ses iyileştirme açık (highpass + loudnorm)</string>
+    <string name="log_summary">Özet: %1$d başarılı, %2$d atlanan, %3$d hatalı, %4$d iptal</string>
+    <string name="log_probe_fallback">FFprobe yok, MediaMetadataRetriever / RIFF okuyucu kullanılıyor</string>
+    <string name="log_metadata_date_missing">Kullanılabilir tarih yok, dosya tarihi kullanılacak</string>
+    <string name="log_processing_file">İşleniyor: %1$s (%2$s)</string>
+
+    <!-- Çıktı doğrulama -->
+    <string name="verify_no_video">Çıktıda video akışı yok</string>
+    <string name="verify_duration">Süre uyuşmuyor (kaynak %1$s, çıktı %2$s)</string>
+    <string name="verify_empty_size">Çıktı boyutu 0</string>
+    <string name="verify_codec">Beklenen codec %1$s, bulunan %2$s</string>
+    <string name="verify_pixfmt">Beklenen piksel formatı %1$s, bulunan %2$s</string>
+    <string name="verify_range">Beklenen renk aralığı %1$s, bulunan %2$s</string>
+    <string name="verify_samplerate">Beklenen örnekleme hızı %1$d Hz, bulunan %2$d Hz</string>
+    <string name="verify_date">Tarih etiketi doğrulanamadı</string>
+
+    <!-- Ayarlar -->
+    <string name="settings_section_conversion">Dönüştürme</string>
+    <string name="settings_section_date">Tarih &amp; Metadata</string>
+    <string name="settings_section_output">Dosya &amp; Çıktı</string>
+    <string name="settings_section_app">Uygulama</string>
+
+    <string name="setting_mode">Mod</string>
+    <string name="mode_sheet_title">Dönüştürme Modu</string>
+    <string name="mode_sheet_compare_title">Birebir Retro vs Orijinal Doku — Hızlı</string>
+    <string name="mode_sheet_compare_text">Birebir Retro (varsayılan) CPU\'da x264 -tune grain ile kodlar ve orijinal grain dokusunu birebir korur; daha yavaştır. Orijinal Doku — Hızlı GPU (MediaCodec) ile yüksek bitrate kullanır; çok daha hızlıdır ve dokuyu iyi korur, ancak Birebir Retro kadar sadık değildir ve dosyalar daha büyük olabilir.</string>
+    <string name="mode_cpu_locked">CPU\'ya kilitli</string>
+    <string name="mode_retro_grain_name">Birebir Retro (-tune grain · CPU)</string>
+    <string name="mode_retro_grain_desc">Varsayılan. CPU x264 -tune grain, CRF 15, slow, high profile; uygun H.264 kaynakları kopyalar.</string>
+    <string name="mode_retro_fast_name">Orijinal Doku — Hızlı (GPU)</string>
+    <string name="mode_retro_fast_desc">MediaCodec yüksek bitrate (1080p ≈ 20 Mbps, 1440p orantılı) veya libx264 CRF 14 slow; uygun H.264 kaynakları kopyalar.</string>
+    <string name="mode_smart_name">Akıllı Mod</string>
+    <string name="mode_smart_desc">Uygun H.264 ise kopyalar; değilse GPU veya libx264 CRF 16 slow.</string>
+    <string name="mode_quality_name">Maksimum Görsel Kalite</string>
+    <string name="mode_quality_desc">Her zaman yeniden kodlar: GPU veya libx264 CRF 14 slow.</string>
+    <string name="mode_balanced_name">Dengeli Boyut</string>
+    <string name="mode_balanced_desc">Her zaman yeniden kodlar: GPU veya libx264 CRF 18 medium.</string>
+    <string name="mode_lossless_name">Matematiksel Kayıpsız (Arşiv)</string>
+    <string name="mode_lossless_desc">libx264 CRF 0 veryslow. Dosyalar çok büyük olur; Google Fotoğraflar açmayabilir.</string>
+    <string name="mode_container_name">Sadece Kapsayıcı (-c copy)</string>
+    <string name="mode_container_desc">Yeniden kodlamaz, akışları MP4 kapsayıcısına taşır; MJPEG/XviD video siyah kalabilir.</string>
+
+    <string name="setting_gpu">GPU / MediaCodec hızlandırma</string>
+    <string name="setting_gpu_desc">Kapalıyken daima libx264 (CPU) kullanılır. Mod seçiminden ayrı saklanır.</string>
+    <string name="setting_gpu_locked_reason">CPU\'ya kilitli: %1$s modu GPU kullanmaz.</string>
+    <string name="setting_rotate">Varsayılan döndürme</string>
+    <string name="setting_rotate_desc">Otomatik döndürme yapılmaz; özel seçimi olmayan tüm videolara uygulanır.</string>
+    <string name="setting_enhance_audio">Hafif ses iyileştirme</string>
+    <string name="setting_enhance_audio_desc">highpass=f=80 + loudnorm -16 LUFS, örnekleme hızı standart değere sabitlenir. Varsayılan kapalı.</string>
+
+    <string name="setting_date_source">Tarih kaynağı</string>
+    <string name="date_source_smart">Akıllı (sahte tarihi atla)</string>
+    <string name="date_source_file">Dosya tarihi</string>
+    <string name="date_source_embedded">Gömülü (EXIF/MP4)</string>
+    <string name="setting_timezone">Saat dilimi</string>
+    <string name="tz_system">Sistem saat dilimi</string>
+    <string name="setting_naming">Dosya adlandırma</string>
+    <string name="naming_original">Orijinal ad</string>
+    <string name="naming_date_prefix">Tarih_Ad</string>
+    <string name="naming_original_hint">Zaten .mp4 olan kaynaklar &lt;ad&gt;_duzeltilmis.mp4 olarak kaydedilir</string>
+    <string name="setting_copy_metadata">Tüm metadata aktar</string>
+    <string name="setting_copy_metadata_desc">Kamera, model, sanatçı, açıklama, konum</string>
+    <string name="setting_write_file_date">Tarih yoksa dosya tarihi yaz</string>
+    <string name="setting_write_file_date_desc">Gömülü tarih yoksa dosyanın son değiştirme zamanını kullanır</string>
+    <string name="setting_gphotos_fix">Google Fotoğraflar UTC/TZ düzeltmesi</string>
+    <string name="setting_gphotos_fix_desc">Varsayılan açık: Google Fotoğraflar tam saat dilimini okur. Kapatılırsa Windows Özellikler\'de sanatçı/telif klasik MP4 atomu olarak görünür (ISRC ve saat ofseti düşer).</string>
+
+    <string name="setting_scan_subfolders">Alt klasörleri tara</string>
+    <string name="setting_extra_exts">Diğer uzantıları dahil et</string>
+    <string name="setting_extra_exts_desc">mov, mkv, wmv, mpg, mpeg, 3gp, flv, mts, m2ts, dv, mp4, m4v, ts, webm</string>
+    <string name="setting_skip_existing">Çıktı zaten varsa atla</string>
+    <string name="setting_verify_output">FFprobe doğrulama</string>
+    <string name="setting_output_folder">Çıktı klasörü</string>
+    <string name="output_folder_value">Movies/MiniKameraMP4</string>
+    <string name="setting_after_action">Kuyruk bitince aksiyon</string>
+    <string name="after_none">Hiçbir şey</string>
+    <string name="after_sound">Ses çal</string>
+    <string name="after_open_folder">Klasörü aç</string>
+
+    <string name="setting_language">Dil</string>
+    <string name="lang_auto">Otomatik</string>
+    <string name="lang_tr">Türkçe</string>
+    <string name="lang_en">English</string>
+    <string name="setting_theme">Tema</string>
+    <string name="theme_system">Sistem</string>
+    <string name="theme_dark">Koyu</string>
+    <string name="theme_light">Açık</string>
+    <string name="setting_cache">Geçici önbelleği temizle</string>
+    <string name="setting_cache_desc">%1$s kullanımda</string>
+    <string name="setting_reset">Varsayılan ayarlara sıfırla</string>
+    <string name="setting_about">Hakkında</string>
+    <string name="about_title">MiniKameraMP4Fixer Hakkında</string>
+    <string name="about_version">Sürüm %1$s</string>
+    <string name="about_license">MIT Lisansı</string>
+    <string name="about_engine">FFmpeg motoru: %1$s</string>
+    <string name="about_engine_connected">Bağlı</string>
+    <string name="about_engine_missing">Bağlı değil (GPL AAR eksik)</string>
+    <string name="about_github">GitHub deposu</string>
+
+    <!-- Denetleyici diyaloğu -->
+    <string name="inspector_title">İncele</string>
+    <string name="inspector_source">Kaynak</string>
+    <string name="inspector_output">Çıktı</string>
+    <string name="inspector_output_missing">Henüz dönüştürülmedi</string>
+    <string name="field_codec">Codec</string>
+    <string name="field_resolution">Çözünürlük</string>
+    <string name="field_color_range">Renk aralığı</string>
+    <string name="field_fps">FPS</string>
+    <string name="field_audio">Ses</string>
+    <string name="field_audio_rate">Örnekleme hızı</string>
+    <string name="field_duration">Süre</string>
+    <string name="field_size">Boyut</string>
+    <string name="field_date">Tarih</string>
+    <string name="field_date_source">Tarih kaynağı</string>
+    <string name="field_camera">Kamera</string>
+    <string name="field_artist">Sanatçı</string>
+    <string name="field_location">Konum</string>
+    <string name="field_rotation">Döndürme</string>
+    <string name="inspector_rotate_override">Bu video için döndürme</string>
+    <string name="rotate_default_option">Varsayılanı kullan (%1$d°)</string>
+    <string name="value_unknown">—</string>
+    <string name="range_full">Full-Range</string>
+    <string name="range_limited">Sınırlı (TV)</string>
+
+    <!-- Dönüşüm özeti -->
+    <string name="summary_title">Dönüşüm Özeti</string>
+    <string name="summary_success">Başarılı</string>
+    <string name="summary_skipped">Atlanan</string>
+    <string name="summary_error">Hatalı</string>
+    <string name="summary_cancelled">İptal</string>
+    <string name="summary_total_size">Toplam: %1$s → %2$s (%3$s)</string>
+    <string name="summary_size_delta_plus">+%%%1$d</string>
+    <string name="summary_size_delta_minus">-%%%1$d</string>
+    <string name="summary_size_delta_zero">0%</string>
+    <string name="summary_elapsed">Geçen süre: %1$s</string>
+    <string name="btn_open_folder">Klasörü Aç</string>
+    <string name="btn_share_all">Tümünü Paylaş</string>
+    <string name="btn_done">Tamam</string>
+
+    <!-- Depolama, çıktı klasörü, SD kart -->
+    <string name="storage_internal_label">Dahili depolama</string>
+    <string name="storage_sd_label_format">SD kart (%1$s)</string>
+    <string name="err_output_tree_permission">Çıktı klasörü izni iptal edildi. Ayarlardan çıktı klasörünü yeniden seçin.</string>
+    <string name="err_sd_card_unavailable">SD kart kullanılamıyor (çıkarıldı veya bağlantısı kesildi). Kartı takın veya başka bir çıktı klasörü seçin.</string>
+    <string name="err_fat32_limit">Çıktı 4 GB\'den büyük; FAT32 SD karta yazılamaz.</string>
+    <string name="msg_fat32_warning">Tahmini çıktı 4 GB üzerinde; FAT32 SD kartlar 4 GB\'dan büyük dosya saklayamaz.</string>
+    <string name="msg_output_space_low">Uyarı: Çıktı depolamasında boş alan yetmeyebilir (%1$s gerekli, %2$s mevcut)</string>
+    <string name="log_sd_date_taken_note">Not: SAF ile doğrudan klasöre kaydetmede MediaStore DATE_TAKEN yazılamaz; galeri dosyayı eklenme tarihine göre sıralayabilir.</string>
+    <string name="msg_sd_date_taken_note">SD kart notu: SAF üzerinden DATE_TAKEN ayarlanamaz; dosya eklenme tarihiyle listelenir.</string>
+    <string name="msg_sd_card_hint">SD kart ipucu: Büyük dosyaları doğrudan SD karta yazmak için çıktı klasörü olarak kart klasörünü seçin ve dönüştürme sırasında kartı takılı tutun.</string>
+    <string name="btn_select_output_folder">Çıktı Klasörü Seç</string>
+    <string name="btn_reset_output_folder">Varsayılana Sıfırla</string>
+    <string name="output_folder_default_desc">Varsayılan: Movies/MiniKameraMP4</string>
+    <string name="output_folder_custom_desc">Dosyalar seçilen klasöre doğrudan yazılır (SAF, 64 KB akış kopyası).</string>
+    <string name="output_folder_permission_missing">İzin kayboldu; klasörü yeniden seçin</string>
+    <string name="msg_output_folder_selected">Çıktı klasörü: %1$s</string>
+    <string name="msg_output_folder_cleared">Çıktı klasörü varsayılana döndürüldü (Movies/MiniKameraMP4)</string>
+    <string name="msg_output_folder_permission_lost">Çıktı klasörü izni kayboldu; lütfen yeniden seçin.</string>
+
+    <!-- Arka plan, zaman aşımı, bildirimler -->
+    <string name="log_fgs_timeout">Android arka plan görevini durdurdu (süre sınırı aşıldı). Yarım çıktı silindi; dönüştürmeyi yeniden başlatabilirsiniz.</string>
+    <string name="err_fgs_timeout">Sistem süre sınırı nedeniyle durduruldu</string>
+    <string name="notif_timeout_title">Dönüştürme durduruldu</string>
+    <string name="notif_timeout_text">Android arka plan görevini durdurdu (süre sınırı aşıldı). Yarım çıktı silindi; yeniden başlatabilirsiniz.</string>
+    <string name="notif_text_progress_format">%1$s · %%%2$d · %3$s · kalan %4$s</string>
+
+    <!-- Çakışma politikası ve orijinali silme -->
+    <string name="log_conflict_renamed">Ad zaten var, şu adla kaydedildi: %1$s → %2$s</string>
+    <string name="log_overwrite">Mevcut çıktının üzerine yazılacak: %1$s</string>
+    <string name="log_original_deleted">Doğrulama sonrası orijinal silindi: %1$s</string>
+    <string name="log_original_delete_failed">Orijinal silinemedi (silme izni yok): %1$s</string>
+    <string name="log_original_keep_unverified">Orijinal korundu: çıktı tam doğrulanamadı (%1$s)</string>
+    <string name="setting_conflict_policy">Çıktı zaten varsa</string>
+    <string name="conflict_policy_rename">Yeniden adlandır (_1, _2, …)</string>
+    <string name="conflict_policy_skip">Atla</string>
+    <string name="conflict_policy_overwrite">Üzerine yaz</string>
+    <string name="conflict_policy_rename_desc">Var olan dosya korunur; yeni dosya ad_1.mp4, ad_2.mp4, ad_3.mp4… olarak kaydedilir.</string>
+    <string name="conflict_policy_skip_desc">Çıktı adı zaten varsa video atlanır.</string>
+    <string name="conflict_policy_overwrite_desc">Aynı adlı var olan dosyanın üzerine yazılır.</string>
+    <string name="setting_delete_original">Doğrulamadan sonra orijinali sil</string>
+    <string name="setting_delete_original_desc">Yalnızca dönüştürme ve çıktı doğrulaması %100 başarılıysa ve SAF silme izni varsa kaynağı siler.</string>
+    <string name="delete_original_warning_title">Orijinal Silinsin mi?</string>
+    <string name="delete_original_warning_message">Açıksa, tam doğrulanan dönüştürmeden sonra orijinal video silinir. Bu işlem geri alınamaz. Devam edilsin mi?</string>
+    <string name="delete_original_confirm_title">İkinci Onay</string>
+    <string name="delete_original_confirm_message">Orijinal videolar doğrulama sonrası kalıcı olarak silinecek. Emin misiniz?</string>
+    <string name="btn_delete_original_confirm">Orijinali Sil</string>
+
+    <!-- Hızlı ayarlar, pil, ekran -->
+    <string name="settings_section_quick">Hızlı Ayarlar</string>
+    <string name="quick_toggle_theme">Tema Değiştir</string>
+    <string name="quick_toggle_theme_desc">Koyu → Açık → Sistem sırasıyla değiştirir.</string>
+    <string name="quick_battery">Pil optimizasyonu</string>
+    <string name="quick_battery_desc">Arka planda kesintisiz dönüştürme için pil kısıtlamasını kaldırın (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).</string>
+    <string name="battery_opt_title">Pil optimizasyonu</string>
+    <string name="battery_opt_message">HyperOS/MIUI arka planda öldürebilir. Dönüştürme kesilmesin diye bu uygulama için pil optimizasyonunu kapatın.</string>
+    <string name="btn_open_battery_settings">Pil Ayarlarını Aç</string>
+    <string name="setting_keep_screen_on">Ekranı açık tut</string>
+    <string name="setting_keep_screen_on_desc">Dönüştürme sürerken ekran kapanmaz.</string>
+
+    <!-- Elle tarih, kaydırma, sıralama -->
+    <string name="date_source_manual">Elle girilen tarih</string>
+    <string name="date_source_short_manual">Elle</string>
+    <string name="badge_date_source_manual">elle</string>
+    <string name="setting_manual_date">Elle tarih ve saat</string>
+    <string name="manual_date_unset">Belirtilmedi</string>
+    <string name="btn_pick_date">Tarih Seç</string>
+    <string name="btn_pick_time">Saat Seç</string>
+    <string name="setting_date_offset">Tarih kaydırma (± saat)</string>
+    <string name="setting_date_offset_desc">Çözülen tarihe verilen saat kadar ekler (+24 = +1 gün, -3 = -3 saat).</string>
+    <string name="date_offset_value_format">%1$+d sa</string>
+    <string name="btn_reset">Sıfırla</string>
+    <string name="setting_queue_sort">Kuyruğu Sırala</string>
+    <string name="queue_sort_added">Eklenme sırası</string>
+    <string name="queue_sort_name_asc">Ad (A→Z)</string>
+    <string name="queue_sort_name_desc">Ad (Z→A)</string>
+    <string name="queue_sort_date_asc">Tarih (en eski önce)</string>
+    <string name="queue_sort_date_desc">Tarih (en yeni önce)</string>
+    <string name="queue_sort_size_desc">Boyut (en büyük önce)</string>
+
+    <!-- Tekrar dene, hata raporu, kurtarma, komut önizleme, hızlı test -->
+    <string name="btn_retry_failed">Hatalıları Tekrar Dene</string>
+    <string name="btn_error_report">Hata Raporunu Kopyala</string>
+    <string name="msg_error_report_copied">Hata raporu kopyalandı</string>
+    <string name="msg_error_report_empty">Hatalı öğe yok</string>
+    <string name="msg_retry_none">Tekrar denenecek hatalı öğe yok</string>
+    <string name="msg_retry_count">%1$d hatalı öğe yeniden kuyruğa alındı</string>
+    <string name="report_title">Hatalı öğeler (%1$d):</string>
+    <string name="report_line_format">%1$d. %2$s — %3$s</string>
+    <string name="report_note_format">   Not: %1$s</string>
+    <string name="btn_recover_queue">Kuyruğu Kurtar</string>
+    <string name="queue_recovery_title">Kuyruğu Kurtar</string>
+    <string name="queue_recovery_message">Önceden kuyruğa eklenmiş %1$d video bulundu. Geri yüklensin mi?</string>
+    <string name="queue_recovery_none">Kurtarılabilir kuyruk bulunamadı.</string>
+    <string name="queue_recovery_done">%1$d video geri yüklendi</string>
+    <string name="queue_recovery_partial">%1$d / %2$d video geri yüklendi (kalanların izni kaybolmuş)</string>
+    <string name="msg_recovered_queue">%1$d kuyruktaki video geri yüklendi</string>
+    <string name="setting_queue_recovery_desc">Kuyruktaki dosya URI\'lerini kalıcı izinle saklar; yarıda kalan oturum geri yüklenebilir.</string>
+    <string name="btn_preview_command">FFmpeg Komutunu Göster</string>
+    <string name="command_preview_title">FFmpeg Komut Önizlemesi</string>
+    <string name="command_preview_output">Hedef dosya: %1$s</string>
+    <string name="command_preview_note">Yalnızca önizleme; FFmpeg motoru gerekmez.</string>
+    <string name="btn_quick_test">5 sn Test</string>
+    <string name="quick_test_title">Hızlı Test Dönüştürme</string>
+    <string name="quick_test_message">Bu videonun yalnızca ilk %1$d saniyesi ayrı bir test dosyasına (&lt;ad&gt;_test.mp4) dönüştürülür.</string>
+    <string name="quick_test_start">Testi Başlat</string>
+    <string name="msg_quick_test_started">%1$d saniyelik test dönüştürmesi başladı</string>
+    <string name="log_test_started">Hızlı %1$d sn test: %2$s</string>
+    <string name="log_quick_test_done">Test çıktısı: %1$s</string>
+    <string name="msg_test_engine_missing">FFmpeg motoru bağlı değil; hızlı test çalıştırılamaz.</string>
+
+    <!-- Parça 2 arayüz eklemeleri -->
+    <string name="sd_card_picker_hint">SD kart görünmezse seçicide ⋮ → Dahili/Harici depolamayı göster</string>
+    <string name="btn_scan_last_folder">Son Klasörü Tara</string>
+    <string name="quick_gpu_label">GPU hızlandırma</string>
+    <string name="queue_recover_banner_format">Kalan %1$d videoyu geri yükle</string>
+    <string name="msg_output_folder_permission_denied">Çıktı klasörü için kalıcı izin alınamadı; lütfen klasörü yeniden seçin.</string>
+    <string name="msg_source_folder_permission_denied">Kaynak klasör için kalıcı okuma izni alınamadı; oturumluk erişimle devam ediliyor.</string>
+    <string name="msg_command_copied">FFmpeg komutu kopyalandı</string>
+    <string name="battery_status_unrestricted">Kısıtlamasız</string>
+    <string name="battery_status_restricted">Kısıtlı</string>
+    <string name="quick_toggle_expand">Hızlı ayarları aç/kapat</string>
+    <string name="output_folder_sd_note">SD kartta DATE_TAKEN güncellenmeyebilir; MP4 içindeki tarih etiketleri her zaman yazılır.</string>
+</resources>

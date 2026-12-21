@@ -512,6 +512,14 @@ class App:
             theme.register(switch, fg_color="border", progress_color="accent",
                            button_color="text", text_color="text_muted")
             self._switch_widgets.append(switch)
+        tz_note = ctk.CTkLabel(
+            card,
+            text=("Varsayılan açık: Google Fotoğraflar tam saat dilimini okur. Kapatılırsa "
+                  "Windows Özellikler'de sanatçı/telif klasik MP4 atomu olarak görünür "
+                  "(ISRC ve saat ofseti düşer)."),
+            font=font(10), justify="left", anchor="w", wraplength=328)
+        tz_note.pack(fill="x", padx=14, pady=(0, 8))
+        theme.register(tz_note, text_color="text_dim")
         spacer = ctk.CTkFrame(card, fg_color="transparent", height=8)
         spacer.pack(fill="x")
 

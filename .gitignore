@@ -24,3 +24,17 @@ MP4_Duzeltildi/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Android yerel derleme çıktıları ve imza dosyaları
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/libs/*.aar
+android/app/libs/*.jar
+*.jks
+*.keystore
+*.apk
+
+android/.idea/
+android/app/release/

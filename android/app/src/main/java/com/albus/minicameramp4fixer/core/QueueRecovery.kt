@@ -1,0 +1,104 @@
+package com.albus.minicameramp4fixer.core
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Bekleyen kuyruğun kalıcı izinli URI'lerini SharedPreferences'ta hafif JSON olarak saklar.
+ * Uygulama çökerse/kapatılırsa kuyruk "Kuyruğu Kurtar" ile geri yüklenebilir.
+ * Yalnızca kalıcı okuma izni (`takePersistableUriPermission`) bulunan URI'ler saklanır.
+ */
+object QueueRecovery {
+    private const val KEY_QUEUE_JSON = "recovered_queue_json"
+    private const val FIELD_URI = "uri"
+    private const val FIELD_NAME = "name"
+    private const val FIELD_ROTATE = "rotate"
+
+    data class SavedEntry(val uri: Uri, val displayName: String, val rotateOverride: Int?)
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(LocaleHelper.PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun save(context: Context, items: List<QueueItem>) {
+        try {
+            val arr = JSONArray()
+            items.forEach { item ->
+                val unfinished = item.status == ItemStatus.PENDING ||
+                    item.status == ItemStatus.ERROR ||
+                    item.status == ItemStatus.CANCELLED
+                if (!unfinished) return@forEach
+                if (!hasPersistedAccess(context, item.uri)) return@forEach
+                val obj = JSONObject()
+                obj.put(FIELD_URI, item.uri.toString())
+                obj.put(FIELD_NAME, item.displayName)
+                item.rotateOverride?.let { obj.put(FIELD_ROTATE, it) }
+                arr.put(obj)
+            }
+            val e = prefs(context).edit()
+            if (arr.length() == 0) e.remove(KEY_QUEUE_JSON) else e.putString(KEY_QUEUE_JSON, arr.toString())
+            e.apply()
+        } catch (_: Exception) {
+            // yoksay: kurtarma kaydı kritik değil
+        }
+    }
+
+    fun load(context: Context): List<SavedEntry> {
+        val raw = try {
+            prefs(context).getString(KEY_QUEUE_JSON, null)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        val out = mutableListOf<SavedEntry>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val uriText = obj.optString(FIELD_URI, "")
+                if (uriText.isBlank()) continue
+                val name = obj.optString(FIELD_NAME, "").ifBlank { uriText.substringAfterLast('/') }
+                val rotate = if (obj.has(FIELD_ROTATE)) obj.optInt(FIELD_ROTATE, 0) else null
+                val uri = try {
+                    Uri.parse(uriText)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                out += SavedEntry(uri, name, rotate)
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return out
+    }
+
+    fun clear(context: Context) {
+        try {
+            prefs(context).edit().remove(KEY_QUEUE_JSON).apply()
+        } catch (_: Exception) {
+            // yoksay
+        }
+    }
+
+    /** URI için kalıcı okuma izni var mı? (ağaç izni altındaki alt belgeler dahil) */
+    private fun hasPersistedAccess(context: Context, uri: Uri): Boolean {
+        val perms = try {
+            context.contentResolver.persistedUriPermissions
+        } catch (_: Exception) {
+            return false
+        }
+        val text = uri.toString()
+        for (p in perms) {
+            if (!p.isReadPermission) continue
+            if (p.uri == uri) return true
+            val treeId = try {
+                DocumentsContract.getTreeDocumentId(p.uri)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (text.contains("/tree/${Uri.encode(treeId)}")) return true
+        }
+        return false
+    }
+}

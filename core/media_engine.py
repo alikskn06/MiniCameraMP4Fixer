@@ -13,8 +13,10 @@ Tasarım kuralları
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -513,18 +515,185 @@ def parse_probe_json(data: dict, path: str = "") -> MediaInfo:
 # FFmpeg komut üretimi
 # --------------------------------------------------------------------------- #
 
+# scale filtresine yazılabilen (FFmpeg'in tanıdığı) kaynak renk matrisleri
+KNOWN_COLOR_MATRICES: Tuple[str, ...] = ("bt470bg", "smpte170m", "bt709", "bt470m")
+
+# Yeniden kodlamada renk filtresi/etiketi uygulanmayan modlar
+NO_COLOR_SCALE_MODES: Tuple[str, ...] = ("lossless", "container", "remux")
+
+# Fabrika / sıfırlanmış sahte kamera tarihi (ör. 29.06.2010 00:00:00)
+BOGUS_CAMERA_YEAR_LIMIT = 2018
+BOGUS_CAMERA_DATE = (2010, 6, 29)
+
+_OFFSET_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
+_DATE_TEXT_RE = re.compile(
+    r"^(\d{4})[-:/](\d{2})[-:/](\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?")
+_CREATION_TEXT_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})")
+
+
+def target_color_matrix(info: "MediaInfo") -> str:
+    """Hedef renk matrisi: 720p ve üzeri bt709, altı smpte170m."""
+    return "bt709" if _safe_int(getattr(info, "height", 0)) >= 720 else "smpte170m"
+
+
+def source_color_matrix(info: "MediaInfo") -> str:
+    """Kaynak color_space geçerli bir matris ise döndürür ('unknown'/'gbr' için boş)."""
+    cs = str(getattr(info, "color_space", "") or "").strip().lower()
+    return cs if cs in KNOWN_COLOR_MATRICES else ""
+
+
+def _scale_filter_for(info: "MediaInfo") -> str:
+    """color_space=gbr / full-range kaynaklarda renk kaymasını önleyen scale filtresi."""
+    target = target_color_matrix(info)
+    source = source_color_matrix(info)
+    if info.is_full_range:
+        scale = "scale=in_range=full:out_range=tv:flags=accurate_rnd+full_chroma_int"
+    else:
+        scale = "scale=out_range=tv"
+    if source:
+        scale += f":in_color_matrix={source}"
+    scale += f":out_color_matrix={target}"
+    return scale
+
+
+def _color_tag_arguments(info: "MediaInfo") -> List[str]:
+    """Çıktı akışına hedef renk etiketlerini yazar (TV aralığı + hedef matris)."""
+    target = target_color_matrix(info)
+    return [
+        "-color_range", "tv",
+        "-colorspace", target,
+        "-color_primaries", target,
+        "-color_trc", target,
+    ]
+
+
+def _parse_tz_offset(text: str) -> dt.timezone:
+    """'+03:00' / '+0300' biçimini tzinfo'ya çevirir; geçersizse UTC."""
+    m = _OFFSET_RE.match(str(text or "").strip())
+    if not m:
+        return dt.timezone.utc
+    minutes = int(m.group(2)) * 60 + int(m.group(3))
+    if m.group(1) == "-":
+        minutes = -minutes
+    return dt.timezone(dt.timedelta(minutes=minutes))
+
+
+def is_bogus_camera_date_text(text) -> bool:
+    """Gömülü tarih metni sahte fabrika tarihi mi (yıl < 2018 veya 2010-06-29 00:00:00)?"""
+    s = str(text or "").strip()
+    if not s:
+        return False
+    m = _DATE_TEXT_RE.match(s)
+    if not m:
+        return False
+    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    hour = int(m.group(4) or 0)
+    minute = int(m.group(5) or 0)
+    second = int(m.group(6) or 0)
+    if year < BOGUS_CAMERA_YEAR_LIMIT:
+        return True
+    return (year, month, day) == BOGUS_CAMERA_DATE and hour == 0 and minute == 0 and second == 0
+
+
+def _clean_creation_time(raw) -> str:
+    """'...000000Z;...Z' gibi çoklu değerden tek temiz 'yyyy-MM-ddTHH:mm:ss.000000Z' üretir."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    first = text.split(";")[0].strip()
+    m = _CREATION_TEXT_RE.match(first)
+    if not m:
+        return ""
+    return (f"{m.group(1)}-{m.group(2)}-{m.group(3)}T"
+            f"{m.group(4)}:{m.group(5)}:{m.group(6)}.000000Z")
+
+
+def _utc_creation_time(resolved_date: dt.datetime, tz_offset: str) -> str:
+    """Yerel tarih + ofsetten mvhd ile birebir aynı biçimde UTC damgası üretir."""
+    local = resolved_date
+    if local.tzinfo is None:
+        local = local.replace(tzinfo=_parse_tz_offset(tz_offset))
+    return local.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+
+
+def _pick_tag(tags: Dict[str, str], key: str) -> Optional[str]:
+    """Etiketi büyük/küçük harf duyarsız arar; 'exif:make' gibi önekler de denenir."""
+    target = key.lower()
+    for k, v in (tags or {}).items():
+        lk = str(k).lower()
+        if (lk == target or lk.endswith(":" + target)) and str(v or "").strip():
+            return str(v).strip()
+    return None
+
+
+def movflags_for(google_photos_tz_fix: bool = True) -> str:
+    """true -> +faststart+use_metadata_tags (Google Fotoğraflar), false -> +faststart."""
+    return "+faststart+use_metadata_tags" if google_photos_tz_fix else "+faststart"
+
+
+def metadata_tag_arguments(
+    info: "MediaInfo",
+    resolved_date: Optional[dt.datetime] = None,
+    tz_offset: str = "+00:00",
+    copy_metadata: bool = True,
+) -> List[str]:
+    """FFmpeg -metadata çiftlerini üretir (Android ile birebir aynı kurallar).
+
+    * `date`: çözülen tarih geçerliyse yyyy-MM-dd yazılır; geçerli tarih yoksa ve
+      gömülü "date" sahte fabrika tarihiyse (2010-06-29) "-metadata date=" ile boşaltılır.
+    * `creation_time`: format ve akış için tek temiz değer; biçim mvhd ile birebir
+      aynıdır (yyyy-MM-ddTHH:mm:ss.000000Z). Kaynaktaki çift/noktalı virgüllü değer ezilir.
+    * `copy_metadata`: artist, copyright, ISRC, comment, description, make, model, location.
+    """
+    args: List[str] = []
+    tags = info.tags or {}
+
+    # 1) date sızıntısı (2010-06-29)
+    if resolved_date is not None:
+        args += ["-metadata", f"date={resolved_date.strftime('%Y-%m-%d')}"]
+    else:
+        source_date = (str(tags.get("date") or "").strip()
+                       or str(tags.get("creation_time") or "").strip())
+        if is_bogus_camera_date_text(source_date):
+            args += ["-metadata", "date="]
+
+    # 2) tek temiz creation_time (format + akış); mvhd ile aynı biçim
+    if resolved_date is not None:
+        creation_text = _utc_creation_time(resolved_date, tz_offset)
+    else:
+        creation_text = _clean_creation_time(
+            _pick_tag(tags, "creation_time") or _pick_tag(tags, "com.apple.quicktime.creationdate")
+        )
+    if creation_text:
+        args += ["-metadata", f"creation_time={creation_text}"]
+        args += ["-metadata:s:v:0", f"creation_time={creation_text}"]
+        if info.has_audio:
+            args += ["-metadata:s:a:0", f"creation_time={creation_text}"]
+
+    # 3) copyMetadata açıkken klasik MP4 atomları korunur
+    if copy_metadata:
+        for key in ("artist", "copyright", "isrc", "comment", "description",
+                    "make", "model", "location"):
+            value = _pick_tag(tags, key)
+            if value:
+                args += ["-metadata", f"{key}={value}"]
+    return args
+
+
 def build_video_filters(info: MediaInfo, mode_key: str, rotate: int = 0) -> List[str]:
     """Yalnızca yeniden kodlamada uygulanacak video filtrelerini döndürür.
 
-    * Full-range (pc / yuvj*) kaynaklar (CRF 0 hariç) TV aralığına ölçeklenir.
+    * Full-range (pc / yuvj*) ve color_space=gbr kaynaklar (CRF 0 / kapsayıcı hariç)
+      out_range=tv + hedef renk matrisine ölçeklenir (>=720p bt709, altı smpte170m).
     * İsteğe bağlı 90/180/270 döndürme (full-range ölçeklemeden sonra,
       pad filtresinden önce) eklenir; otomatik döndürme ASLA yapılmaz.
     * Tek sayılık genişlik/yükseklik için 1 piksellik siyah kenar eklenir.
     * ASLA küçültme veya kırpma (crop) eklenmez.
     """
     filters: List[str] = []
-    if mode_key != "lossless" and info.is_full_range:
-        filters.append("scale=in_range=full:out_range=tv:flags=accurate_rnd+full_chroma_int")
+    if mode_key not in NO_COLOR_SCALE_MODES:
+        filters.append(_scale_filter_for(info))
     try:
         rot = int(rotate or 0)
     except (TypeError, ValueError):
@@ -602,7 +771,7 @@ def _gpu_video_arguments(encoder: str, mode_key: str) -> List[str]:
         return [
             "-c:v", "h264_nvenc",
             "-preset", preset, "-rc", "vbr", "-cq", str(cq), "-b:v", "0",
-            "-profile:v", "high", "-pix_fmt", "yuv420p", "-color_range", "tv",
+            "-profile:v", "high", "-pix_fmt", "yuv420p",
         ]
     if encoder == "h264_amf":
         quality, qp = {"high": ("quality", 16), "smart": ("quality", 18),
@@ -612,7 +781,7 @@ def _gpu_video_arguments(encoder: str, mode_key: str) -> List[str]:
             "-c:v", "h264_amf",
             "-quality", quality, "-rc", "cqp",
             "-qp_i", str(qp), "-qp_p", str(qp), "-qp_b", str(qp),
-            "-profile:v", "high", "-pix_fmt", "yuv420p", "-color_range", "tv",
+            "-profile:v", "high", "-pix_fmt", "yuv420p",
         ]
     if encoder == "h264_qsv":
         preset, gq = {"high": ("slow", 16), "smart": ("medium", 18),
@@ -621,7 +790,7 @@ def _gpu_video_arguments(encoder: str, mode_key: str) -> List[str]:
         return [
             "-c:v", "h264_qsv",
             "-preset", preset, "-global_quality", str(gq), "-look_ahead", "0",
-            "-profile:v", "high", "-pix_fmt", "nv12", "-color_range", "tv",
+            "-profile:v", "high", "-pix_fmt", "nv12",
         ]
     return []
 
@@ -630,7 +799,11 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
                          ffmpeg_path: str = "ffmpeg",
                          with_progress: bool = True,
                          use_gpu: bool = True, hw_encoder: str = "libx264",
-                         rotate: int = 0, enhance_audio: bool = False) -> List[str]:
+                         rotate: int = 0, enhance_audio: bool = False,
+                         resolved_date: Optional[dt.datetime] = None,
+                         tz_offset: str = "+00:00",
+                         copy_metadata: bool = True,
+                         google_photos_tz_fix: bool = True) -> List[str]:
     """Dönüştürme için FFmpeg komutunu (argüman listesi) üretir.
 
     * `use_gpu` / `hw_encoder`: yalnızca yeniden kodlama gereken smart,
@@ -641,6 +814,10 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
       `remux`) `use_gpu=True` verilse bile GPU güvenle devre dışı bırakılır.
     * `rotate`: 0/90/180/270 — 0 ise döndürme filtresi eklenmez.
     * `enhance_audio`: açıksa (container hariç) ses AAC'ye yeniden kodlanır.
+    * `resolved_date` / `tz_offset`: çözülen yerel tarih (+ ofset). Verilirse
+      `date=yyyy-MM-dd` ve tek temiz `creation_time` (yyyy-MM-ddTHH:mm:ss.000000Z) yazılır.
+    * `copy_metadata`: artist/copyright/ISRC/comment/description/make/model/location korunur.
+    * `google_photos_tz_fix`: true -> `+faststart+use_metadata_tags`, false -> `+faststart`.
 
     Not: `-map_metadata` argümanlarında ASLA `?` kullanılmaz.
     """
@@ -678,6 +855,13 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
     cmd += ["-map_metadata:s:v", "0:s:v"]
     if info.has_audio:
         cmd += ["-map_metadata:s:a", "0:s:a"]
+    # date sızıntısı / tek temiz creation_time / klasik MP4 atomları (Android ile eşit)
+    cmd += metadata_tag_arguments(
+        info,
+        resolved_date=resolved_date,
+        tz_offset=tz_offset,
+        copy_metadata=copy_metadata,
+    )
 
     video_copy = is_video_copy_mode(info, mode_key, rot)
     gpu_active = (
@@ -719,8 +903,6 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
             "-g", str(gop),
             "-keyint_min", str(max(1, gop // 2)),
         ]
-        if mode_key != "lossless":
-            cmd += ["-color_range", "tv"]
 
         filters = build_video_filters(info, mode_key, rot)
         if filters:
@@ -729,9 +911,14 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
         cmd += build_audio_arguments(info, enhance_audio=audio_enhance)
         cmd += ["-fps_mode", "vfr"]
 
+    # Hedef renk etiketleri: TV aralığı + hedef matris (>=720p bt709, altı smpte170m).
+    # Kopya/kayıpsız/kapsayıcı modlarda uygulanmaz.
+    if not video_copy and mode_key not in NO_COLOR_SCALE_MODES:
+        cmd += _color_tag_arguments(info)
+
     cmd += ["-avoid_negative_ts", "make_zero"]
     cmd += ["-max_muxing_queue_size", "4096"]
-    cmd += ["-movflags", "+faststart+use_metadata_tags"]
+    cmd += ["-movflags", movflags_for(google_photos_tz_fix)]
 
     if with_progress:
         cmd += ["-progress", "pipe:1", "-nostats"]
