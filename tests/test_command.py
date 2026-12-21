@@ -1,0 +1,385 @@
+"""Otomatik testler: FFmpeg komut kuralları, metadata yardımcıları, dosya
+tarihleri ve çıktı yolu kuralları.
+
+Çalıştırma:  python tests\\test_command.py
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core import metadata as md  # noqa: E402
+from core.file_times import FileTimes, read_times, write_times  # noqa: E402
+from core.media_engine import (  # noqa: E402
+    MODE_ORDER,
+    MediaInfo,
+    build_ffmpeg_command,
+    is_video_copy_mode,
+)
+from core.worker import Job, JobSettings, compute_output_path  # noqa: E402
+
+PASSED = 0
+FAILED = []
+
+
+def check(condition: bool, message: str) -> None:
+    global PASSED
+    if condition:
+        PASSED += 1
+        print(f"  [OK]   {message}")
+    else:
+        FAILED.append(message)
+        print(f"  [FAIL] {message}")
+
+
+def flag_values(cmd, flag: str):
+    return [cmd[i + 1] for i, item in enumerate(cmd) if item == flag and i + 1 < len(cmd)]
+
+
+def assert_no_question_mark(cmd, label: str) -> None:
+    """-map_metadata belirteçlerinde ve değerlerinde '?' olmamalı."""
+    bad = [item for item in cmd if item.startswith("-map_metadata") and "?" in item]
+    for i, item in enumerate(cmd):
+        if item.startswith("-map_metadata") and i + 1 < len(cmd):
+            if "?" in cmd[i + 1]:
+                bad.append(cmd[i + 1])
+    check(not bad, f"{label}: -map_metadata argümanlarında '?' yok")
+
+
+def mjpeg_pcm_info(**overrides) -> MediaInfo:
+    data = dict(
+        path="C:/test/Mini Kamera Çekim.avi",
+        has_video=True,
+        video_codec="mjpeg",
+        width=641,
+        height=481,
+        fps=25.0,
+        pix_fmt="yuvj420p",
+        color_range="pc",
+        has_audio=True,
+        audio_codec="pcm_s16le",
+        audio_sample_rate=22050,
+        audio_channels=1,
+        duration=10.5,
+        size=1_000_000,
+    )
+    data.update(overrides)
+    return MediaInfo(**data)
+
+
+def h264_aac_info(**overrides) -> MediaInfo:
+    data = dict(
+        path="C:/test/kopya.avi",
+        has_video=True,
+        video_codec="h264",
+        width=1920,
+        height=1080,
+        fps=30.0,
+        pix_fmt="yuv420p",
+        color_range="tv",
+        has_audio=True,
+        audio_codec="aac",
+        audio_sample_rate=48000,
+        audio_channels=2,
+        duration=30.0,
+        size=5_000_000,
+    )
+    data.update(overrides)
+    return MediaInfo(**data)
+
+
+def test_mjpeg_pcm_odd_dimensions() -> None:
+    print("\n1) MJPEG + PCM + yuvj420p + tek piksel boyut (Akıllı Mod)")
+    info = mjpeg_pcm_info()
+    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+
+    check(flag_values(cmd, "-c:v") == ["libx264"], "video libx264 ile kodlanıyor")
+    check(flag_values(cmd, "-crf") == ["16"], "CRF 16")
+    check(flag_values(cmd, "-preset") == ["slow"], "preset slow")
+    check(flag_values(cmd, "-profile:v") == ["high"], "high profile")
+    check(flag_values(cmd, "-pix_fmt") == ["yuv420p"], "pix_fmt yuv420p")
+    check(flag_values(cmd, "-color_range") == ["tv"], "color_range tv")
+    vf = flag_values(cmd, "-vf")
+    check(len(vf) == 1, "-vf tek filtre zinciri")
+    check("scale=in_range=full:out_range=tv:flags=accurate_rnd+full_chroma_int" in vf[0],
+          "full-range → TV aralığı ölçeklemesi var")
+    check("pad=ceil(iw/2)*2:ceil(ih/2)*2" in vf[0], "tek piksel için pad var")
+    joined = " ".join(cmd)
+    check("crop" not in joined and "scale=w=" not in joined, "crop veya küçültme yok")
+    check(flag_values(cmd, "-c:a") == ["aac"], "ses AAC'ye kodlanıyor")
+    check(flag_values(cmd, "-b:a") == ["128k"], "mono ses 128k")
+    check(flag_values(cmd, "-ar") == ["44100"], "22050 Hz → 44100 Hz")
+    check(flag_values(cmd, "-movflags") == ["+faststart+use_metadata_tags"], "movflags doğru")
+    check(flag_values(cmd, "-fps_mode") == ["vfr"], "fps_mode vfr")
+    check(flag_values(cmd, "-map_metadata") == ["0"], "-map_metadata 0")
+    check(flag_values(cmd, "-map_metadata:s:v") == ["0:s:v"], "-map_metadata:s:v 0:s:v")
+    check(flag_values(cmd, "-map_metadata:s:a") == ["0:s:a"], "-map_metadata:s:a 0:s:a")
+    check("-progress" in cmd and "pipe:1" in cmd, "-progress pipe:1")
+    check(cmd[-1] == "C:/out/test.tmp.mp4" and cmd[-2] == "-y", "çıktı yolu sonda ve -y ile")
+    check("+genpts" in cmd, "-fflags +genpts")
+    assert_no_question_mark(cmd, "MJPEG senaryosu")
+
+    print("\n2) PCM stereo 48 kHz")
+    info = mjpeg_pcm_info(audio_channels=2, audio_sample_rate=48000)
+    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-b:a") == ["192k"], "stereo ses 192k")
+    check(flag_values(cmd, "-ar") == [], "standart 48000 Hz korunuyor (-ar yok)")
+
+    print("\n3) ADPCM 44100 Hz stereo ve ADPCM 8000 Hz mono")
+    info = mjpeg_pcm_info(audio_codec="adpcm_ima_wav", audio_channels=2, audio_sample_rate=44100)
+    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-ar") == [] and flag_values(cmd, "-b:a") == ["192k"],
+          "ADPCM 44100 Hz → AAC 192k, örnekleme korunuyor")
+    info = mjpeg_pcm_info(audio_codec="adpcm_ms", audio_channels=1, audio_sample_rate=8000)
+    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-ar") == ["44100"] and flag_values(cmd, "-b:a") == ["128k"],
+          "ADPCM 8000 Hz mono → AAC 128k 44100 Hz")
+
+
+def test_silent_video() -> None:
+    print("\n4) Sessiz video (has_audio=False)")
+    info = mjpeg_pcm_info(has_audio=False, audio_codec="", audio_channels=0,
+                          audio_sample_rate=0)
+    cmd = build_ffmpeg_command(info, "smart", "C:/out/silent.tmp.mp4", "ffmpeg.exe")
+    check("-an" in cmd, "-an var")
+    check("-map_metadata:s:a" not in cmd, "-map_metadata:s:a yok")
+    check(flag_values(cmd, "-c:a") == [], "-c:a yok")
+    check(flag_values(cmd, "-map") == ["0:v:0"], "yalnızca video akışı eşleniyor")
+    check(flag_values(cmd, "-map_metadata") == ["0"], "-map_metadata 0 var")
+    check(flag_values(cmd, "-map_metadata:s:v") == ["0:s:v"], "-map_metadata:s:v var")
+    assert_no_question_mark(cmd, "Sessiz senaryo")
+
+
+def test_h264_copy() -> None:
+    print("\n5) H.264 + AAC kopyalama (Akıllı Mod)")
+    info = h264_aac_info()
+    check(is_video_copy_mode(info, "smart") is True, "Akıllı Mod kopyalama kararı doğru")
+    cmd = build_ffmpeg_command(info, "smart", "C:/out/copy.tmp.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-c:v") == ["copy"], "-c:v copy")
+    check(flag_values(cmd, "-c:a") == ["copy"], "-c:a copy")
+    check(flag_values(cmd, "-crf") == [], "yeniden kodlama parametresi yok")
+    check(flag_values(cmd, "-vf") == [], "-vf yok")
+    check(flag_values(cmd, "-pix_fmt") == [], "-pix_fmt yok")
+    check(flag_values(cmd, "-map_metadata:s:a") == ["0:s:a"], "ses metadata eşlemesi var")
+    assert_no_question_mark(cmd, "H.264 kopya senaryosu")
+
+    print("\n6) H.264 tek piksel boyut → kopyalanmaz")
+    info = h264_aac_info(width=1919)
+    check(is_video_copy_mode(info, "smart") is False, "tek piksel boyutta kopya yok")
+    cmd = build_ffmpeg_command(info, "smart", "C:/out/odd.tmp.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-c:v") == ["libx264"], "libx264 ile yeniden kodlanıyor")
+    check(flag_values(cmd, "-pix_fmt") == ["yuv420p"], "yuv420p")
+
+
+def test_modes() -> None:
+    print("\n7) Tüm modlar ve yasak karakter kontrolü")
+    info = mjpeg_pcm_info()
+    for mode in MODE_ORDER:
+        cmd = build_ffmpeg_command(info, mode, "C:/out/x.tmp.mp4", "ffmpeg.exe")
+        assert_no_question_mark(cmd, f"mod={mode}")
+        check(flag_values(cmd, "-movflags") == ["+faststart+use_metadata_tags"],
+              f"mod={mode}: movflags")
+        check(cmd.count("-map_metadata") == 1, f"mod={mode}: tek -map_metadata 0")
+
+    cmd = build_ffmpeg_command(info, "quality", "C:/out/x.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-crf") == ["14"] and flag_values(cmd, "-preset") == ["slow"],
+          "Maksimum kalite: CRF 14 / preset slow")
+    cmd = build_ffmpeg_command(info, "balanced", "C:/out/x.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-crf") == ["18"] and flag_values(cmd, "-preset") == ["medium"],
+          "Dengeli: CRF 18 / preset medium")
+    cmd = build_ffmpeg_command(info, "lossless", "C:/out/x.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-crf") == ["0"] and flag_values(cmd, "-preset") == ["veryslow"],
+          "Kayıpsız: CRF 0 / preset veryslow")
+    vf_lossless = " ".join(flag_values(cmd, "-vf"))
+    check("in_range=full" not in vf_lossless, "CRF 0'da full-range ölçeklemesi yok")
+    check("pad=ceil(iw/2)*2:ceil(ih/2)*2" in vf_lossless, "CRF 0'da tek piksel pad var")
+
+    cmd = build_ffmpeg_command(info, "container", "C:/out/x.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-c:v") == ["copy"], "Kapsayıcı modu: -c:v copy")
+    check(flag_values(cmd, "-c:a") == ["aac"], "Kapsayıcı modu: PCM ses AAC'ye çevriliyor")
+    info_aac = h264_aac_info()
+    cmd = build_ffmpeg_command(info_aac, "container", "C:/out/x.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-c:v") == ["copy"] and flag_values(cmd, "-c:a") == ["copy"],
+          "Kapsayıcı modu: H.264 + AAC tamamen kopyalanıyor")
+    check(flag_values(cmd, "-vf") == [], "Kapsayıcı modu: filtre yok")
+
+
+def test_metadata_helpers() -> None:
+    print("\n8) Metadata / tarih / GPS yardımcıları")
+    tz3 = md.resolve_timezone("+03:00")
+    check(md.format_offset(tz3, dt.datetime(2024, 5, 1, 12, 0)) == "+03:00", "ofset biçimi +03:00")
+    check(md.resolve_timezone("system") is not None, "sistem saat dilimi çözülüyor")
+    check(md.resolve_timezone("UTC") == dt.timezone.utc, "UTC çözülüyor")
+
+    parsed = md.parse_datetime_value("2023:07:14 18:30:45")
+    check(parsed is not None and parsed[0] == dt.datetime(2023, 7, 14, 18, 30, 45),
+          "ExifTool tarihi ayrıştırılıyor")
+    check(parsed[1] is None, "naive tarihte ofset yok")
+    parsed = md.parse_datetime_value("2023-07-14T18:30:45+03:00")
+    check(parsed is not None and parsed[1] == 180, "ISO tarih + ofset")
+    check(md.parse_datetime_value("0000:00:00 00:00:00") is None, "geçersiz tarih reddediliyor")
+
+    meta = {
+        "XMP-xmp:CreateDate": "2020:01:01 10:00:00",
+        "QuickTime:CreateDate": "2021:06:15 08:00:00",
+        "EXIF:DateTimeOriginal": "2019:03:05 14:20:00",
+        "RIFF:DateTimeOriginal": "2018:11:11 11:11:11",
+    }
+    picked = md.pick_date(meta, "", tz3, use_file_time=False)
+    check(picked is not None and picked.source == "EXIF:DateTimeOriginal",
+          "Öncelik sırası: EXIF:DateTimeOriginal kazanıyor")
+    check(picked.local_dt == dt.datetime(2019, 3, 5, 14, 20, 0), "tarih değeri doğru")
+
+    meta2 = {"RIFF:DateTimeOriginal": "2018:11:11 11:11:11",
+             "QuickTime:CreateDate": "2022:02:02 02:02:02"}
+    picked2 = md.pick_date(meta2, "", tz3, use_file_time=False)
+    check(picked2 is not None and picked2.source == "RIFF:DateTimeOriginal",
+          "RIFF:DateTimeOriginal önceliği")
+
+    with tempfile.NamedTemporaryFile(suffix=".avi", delete=False) as handle:
+        temp_path = handle.name
+    try:
+        stamp = dt.datetime(2017, 4, 3, 9, 8, 7).timestamp()
+        os.utime(temp_path, (stamp, stamp))
+        fallback = md.pick_date({}, temp_path, tz3, use_file_time=True)
+        check(fallback is not None and fallback.source == md.FILE_TIME_SOURCE_LABEL,
+              "gömülü tarih yokken dosya tarihi kullanılıyor")
+        check(fallback is not None and fallback.local_dt.strftime("%Y-%m-%d %H:%M") == "2017-04-03 09:08",
+              "dosya tarihi doğru okunuyor")
+        check(md.pick_date({}, temp_path, tz3, use_file_time=False) is None,
+              "dosya tarihi kapalıyken None dönüyor")
+    finally:
+        os.remove(temp_path)
+
+    meta3 = {"Keys:CreationDate": "2023:07:14 18:30:45+00:00"}
+    picked3 = md.pick_date(meta3, "", tz3, use_file_time=False)
+    check(picked3 is not None and picked3.local_dt == dt.datetime(2023, 7, 14, 21, 30, 45),
+          "+00:00 değeri +03:00'e çevriliyor")
+
+    check(md.parse_gps_pair("41.0082 28.9784") == (41.0082, 28.9784), "ondalık GPS çifti")
+    check(md.parse_gps_pair("41.0082 N, 28.9784 E") == (41.0082, 28.9784), "yön harfli GPS")
+    dms = md.parse_gps_pair("41 deg 0' 29.52\" N, 28 deg 58' 42.24\" E")
+    check(dms is not None and abs(dms[0] - 41.0082) < 1e-3 and abs(dms[1] - 28.9784) < 1e-3,
+          "DMS GPS ayrıştırma")
+    check(md.extract_gps({"Keys:GPSCoordinates": "+41.0082+28.9784+12.0/"}) == (41.0082, 28.9784),
+          "Keys:GPSCoordinates ayrıştırma")
+    check(md.extract_gps({"EXIF:GPSLatitude": "41.0082", "EXIF:GPSLongitude": "28.9784"})
+          == (41.0082, 28.9784), "EXIF lat/lon ayrıştırma")
+
+    candidate = md.DateCandidate(local_dt=dt.datetime(2023, 7, 14, 18, 30, 45))
+    args = md.build_date_pass_args(candidate, tz3, "C:/out/çıktı dosyası.tmp.mp4",
+                                   fix_google_tz=True)
+    check("-QuickTime:CreateDate=2023:07:14 15:30:45+00:00" in args, "QuickTime UTC yazılıyor")
+    check("-QuickTime:MediaCreateDate=2023:07:14 15:30:45+00:00" in args, "MediaCreateDate UTC")
+    check("-QuickTime:TrackCreateDate=2023:07:14 15:30:45+00:00" in args, "TrackCreateDate UTC")
+    check("-Keys:CreationDate=2023:07:14 18:30:45+03:00" in args, "Keys yerel ofsetli")
+    check("-XMP:DateTimeOriginal=2023-07-14T18:30:45+03:00" in args, "XMP yerel ofsetli")
+    check("C:/out/çıktı dosyası.tmp.mp4" in args, "hedef yol argümanlarda")
+    args_plain = md.build_date_pass_args(candidate, tz3, "x.mp4", fix_google_tz=False)
+    check("-QuickTime:CreateDate=2023:07:14 18:30:45" in args_plain,
+          "saat dilimi düzeltmesi kapalıyken ofsetsiz yazılıyor")
+    check(any(a.startswith("-Keys:CreationDate=2023:07:14 18:30:45") and "+" not in a
+              for a in args_plain), "Keys ofsetsiz")
+
+    copy_args = md.build_copy_pass_args("C:/kaynak/şğüöç ı.avi", "C:/hedef/çıktı.tmp.mp4")
+    check("-all:all>all:all" in copy_args, "-all:all>all:all var")
+    for exclude in ("--File:all", "--System:all", "--MajorBrand", "--MinorVersion",
+                    "--CompatibleBrands", "--MediaDataSize", "--MediaDataOffset",
+                    "--Orientation", "--Rotation"):
+        check(exclude in copy_args, f"{exclude} hariç tutuluyor")
+    for mapping in ("-Keys:Make<Make", "-Keys:Model<Model", "-UserData:Make<Make",
+                    "-UserData:Model<Model", "-Keys:Software<Software", "-Keys:Artist<Artist",
+                    "-UserData:Description<Description", "-UserData:Comment<Comment",
+                    "-Keys:GPSCoordinates<GPSCoordinates",
+                    "-UserData:GPSCoordinates<GPSCoordinates",
+                    "-Keys:GPSCoordinates<Composite:GPSPosition",
+                    "-UserData:GPSCoordinates<Composite:GPSPosition", "-XMP:All<XMP:All",
+                    "-TagsFromFile"):
+        check(mapping in copy_args, f"{mapping} eşlemesi var")
+    check("-overwrite_original" in copy_args, "-overwrite_original var")
+
+    arg_line = md._quote_arg("C:\\Türkçe Klasör\\şarkı ışığı.avi")
+    check(arg_line == "C:\\Türkçe Klasör\\şarkı ışığı.avi",
+          "argfile satırı olduğu gibi yazılıyor (boşluk + Türkçe karakter korunur)")
+    check('"' not in arg_line, "argfile satırında tırnak yok (ExifTool tırnakları kaldırmaz)")
+
+    # Argfile içeriği: UTF-8, satır başına tek argüman
+    argfile = md.write_argfile(["-overwrite_original", "-Artist=Çağrı Şen",
+                                "C:\\Türkçe Klasör\\şarkı ışığı.avi"])
+    try:
+        with open(argfile, "r", encoding="utf-8") as handle:
+            written = handle.read().split("\n")
+        check(written[0] == "-overwrite_original", "argfile 1. satır doğru")
+        check(written[1] == "-Artist=Çağrı Şen", "argfile Türkçe karakterler UTF-8 yazılıyor")
+        check(written[2] == "C:\\Türkçe Klasör\\şarkı ışığı.avi",
+              "argfile boşluklu yol tek satırda")
+    finally:
+        os.remove(argfile)
+
+
+def test_output_paths() -> None:
+    print("\n9) Çıktı yolu kuralları")
+    job = Job(id=1, source_path=os.path.abspath("C:/Kamera/alt/klip.avi"),
+              base_dir=os.path.abspath("C:/Kamera"), rel_dir="alt")
+    out = compute_output_path(job, JobSettings())
+    check(out.endswith(os.path.join("MP4_Duzeltildi", "alt", "klip.mp4")),
+          "varsayılan çıktı: kaynak klasör/MP4_Duzeltildi + alt klasör")
+    out2 = compute_output_path(job, JobSettings(output_dir=os.path.abspath("C:/Sabit")))
+    check(out2.endswith(os.path.join("Sabit", "alt", "klip.mp4")), "özel çıktı klasörü")
+
+    same = Job(id=2, source_path=os.path.abspath("C:/Kamera/klip.mp4"),
+               base_dir=os.path.abspath("C:/Kamera"), rel_dir="")
+    out3 = compute_output_path(same, JobSettings(output_dir=os.path.abspath("C:/Kamera")))
+    check(out3.endswith("klip_duzeltilmis.mp4"), "orijinal mp4 ezilmiyor (yeniden adlandırma)")
+
+
+def test_file_times() -> None:
+    print("\n10) Windows dosya tarihleri")
+    fd, path = tempfile.mkstemp(suffix=".bin")
+    os.close(fd)
+    try:
+        wanted = FileTimes(created=1_500_000_000.0, modified=1_600_000_000.0,
+                           accessed=1_550_000_000.0)
+        ok = write_times(path, wanted)
+        current = read_times(path)
+        check(abs(current.modified - wanted.modified) < 2, "değiştirme zamanı yazıldı")
+        check(abs(current.accessed - wanted.accessed) < 2, "erişim zamanı yazıldı")
+        if sys.platform == "win32":
+            check(ok, "Win32 SetFileTime başarılı")
+            check(abs(current.created - wanted.created) < 2, "oluşturma zamanı yazıldı")
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def main() -> int:
+    print("=" * 70)
+    print("Mini Kamera MP4 Dönüştürücü — otomatik testler")
+    print("=" * 70)
+    test_mjpeg_pcm_odd_dimensions()
+    test_silent_video()
+    test_h264_copy()
+    test_modes()
+    test_metadata_helpers()
+    test_output_paths()
+    test_file_times()
+
+    print("\n" + "=" * 70)
+    if FAILED:
+        print(f"SONUÇ: {PASSED} test geçti, {len(FAILED)} test BAŞARISIZ:")
+        for message in FAILED:
+            print("  - " + message)
+        return 1
+    print(f"SONUÇ: TÜM TESTLER GEÇTİ ({PASSED} kontrol)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

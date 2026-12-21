@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Yerel araçlar (FFmpeg / FFprobe / ExifTool) — repoya girmez
+tools/
+
+# Geçici çalışma / çıktı klasörleri
+_scratch/
+MP4_Duzeltildi/
+
+# Günlük ve geçici medya
+*.log
+*.tmp.mp4
+
+# Editör / işletim sistemi
+.vscode/
+.DS_Store
+Thumbs.db

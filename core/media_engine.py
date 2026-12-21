@@ -1,0 +1,901 @@
+"""Medya motoru: FFprobe analizi, FFmpeg komut üretimi, önizleme (thumbnail)
+çıkarma, çıktı doğrulama ve klasör tarama yardımcıları.
+
+Tasarım kuralları
+-----------------
+* Hiçbir `-map_metadata` argümanında `?` karakteri KULLANILMAZ
+  (FFmpeg "Trailing garbage at the end of a stream specifier: ?" hatası verir).
+* Video asla kırpılmaz, ölçeklenmez; yalnızca tek piksel boyutlar için
+  1 piksellik siyah kenar (pad) eklenir.
+* Full-range (pc / yuvj*) kaynaklar yeniden kodlanırken TV aralığına
+  ölçeklenir (kontrast/renk bozulması olmadan).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+# --------------------------------------------------------------------------- #
+# Sabitler
+# --------------------------------------------------------------------------- #
+
+DEFAULT_VIDEO_EXTENSIONS: Tuple[str, ...] = (".avi",)
+
+EXTRA_VIDEO_EXTENSIONS: Tuple[str, ...] = (
+    ".mov", ".mkv", ".wmv", ".mpg", ".mpeg", ".3gp", ".flv", ".mts", ".m2ts",
+    ".dv", ".mp4", ".m4v", ".ts", ".webm", ".vob", ".asf", ".ogv",
+)
+
+ALL_VIDEO_EXTENSIONS: Tuple[str, ...] = DEFAULT_VIDEO_EXTENSIONS + EXTRA_VIDEO_EXTENSIONS
+
+# MP4 kapsayıcısına olduğu gibi kopyalanabilen ses codec'leri
+MP4_SAFE_AUDIO_CODECS = ("aac", "mp3")
+
+# FFmpeg / ExifTool için "standart" örnekleme oranları
+STANDARD_SAMPLE_RATES = (32000, 44100, 48000)
+
+# Dönüştürme modları
+# Not: Varsayılan mod "retro_grain" (Birebir Retro) — açıklamalar "neden bu /
+# neden diğeri" karşılaştırmalı yazılır (arayüzde açılır kutunun altında gösterilir).
+MODES: Dict[str, Dict[str, object]] = {
+    "retro_grain": {
+        "label": "Birebir Retro — En Sadık Doku (-tune grain · CPU)",
+        "description": (
+            "Varsayılan: Retro kumlanmayı ve çiğ dokuyu en sadık korur — "
+            "mjpeg → H.264 x264 (-tune grain) CRF 15 / preset slow — Google Fotoğraflar "
+            "dahil her yerde açılır. x264 -tune grain kullandığı için sadece CPU'da "
+            "çalışır (yavaş, dosya .avi'den büyük olabilir). Hızlı isterseniz "
+            "'Orijinal Doku — Hızlı' seçin."
+        ),
+        "warning": None,
+        "crf": 15,
+        "preset": "slow",
+    },
+    "retro_fast": {
+        "label": "Orijinal Doku — Hızlı (Yüksek Bitrate · GPU)",
+        "description": (
+            "Hızlı alternatif: GPU (NVENC/AMF/QSV) ile düşük sıkıştırma (CQ 14) "
+            "uygular; saniyeler içinde biter ve dosya daha makul kalır. Çok ince "
+            "kumlanmayı Birebir Retro kadar koruyamaz."
+        ),
+        "warning": None,
+        "crf": 14,
+        "preset": "slow",
+    },
+    "smart": {
+        "label": "Akıllı Mod (Önerilen)",
+        "description": (
+            "Dengeli kalite/boyut (H.264 ise kayıpsız kopyalar, değilse yeniden "
+            "kodlar; GPU destekli)."
+        ),
+        "warning": None,
+        "crf": 16,
+        "preset": "slow",
+    },
+    "quality": {
+        "label": "Maksimum Görsel Kalite",
+        "description": (
+            "Yüksek detay, standart sıkıştırma (GPU destekli; kumlanma koruması için "
+            "üstteki iki Retro modunu tercih edin)."
+        ),
+        "warning": None,
+        "crf": 14,
+        "preset": "slow",
+    },
+    "balanced": {
+        "label": "Dengeli Boyut",
+        "description": (
+            "En küçük dosya boyutu ve hızlı arşivleme için (GPU destekli; ince doku "
+            "biraz yumuşayabilir)."
+        ),
+        "warning": None,
+        "crf": 18,
+        "preset": "medium",
+    },
+    "lossless": {
+        "label": "Matematiksel Kayıpsız (Arşiv)",
+        "description": (
+            "Matematiksel kayıpsız arşiv (CRF 0, sadece CPU). UYARI: Google Fotoğraflar "
+            "ve çoğu oynatıcı bu modu açmayabilir."
+        ),
+        "warning": (
+            "Google Fotoğraflar ve çoğu oynatıcı bu modu (CRF 0 kayıpsız H.264) "
+            "açmayabilir. Yalnızca arşivleme için önerilir."
+        ),
+        "crf": 0,
+        "preset": "veryslow",
+    },
+    "container": {
+        "label": "Sadece Kapsayıcı Değiştir (-c copy)",
+        "description": (
+            "Yeniden kodlamadan sadece kapsayıcıyı MP4 yapar (GPU kullanılmaz). "
+            "UYARI: MJPEG/XviD videolar Google Fotoğraflar'da yine siyah kalabilir."
+        ),
+        "warning": (
+            "MJPEG veya XviD/DivX video akışları Google Fotoğraflar'da ve bazı "
+            "oynatıcılarda siyah kalabilir. Uyumluluk için Birebir Retro'yu kullanın."
+        ),
+        "crf": None,
+        "preset": None,
+    },
+}
+
+MODE_ORDER: Tuple[str, ...] = (
+    "retro_grain", "retro_fast", "smart", "quality", "balanced", "lossless", "container",
+)
+
+# GPU ile yeniden kodlamaya izin verilen modlar
+# (remux/container, lossless CRF 0, retro_grain (-tune grain) ve smart kopyalama
+#  GPU kullanmaz)
+GPU_ELIGIBLE_MODES: Tuple[str, ...] = ("retro_fast", "smart", "quality", "balanced")
+
+# Yalnızca CPU (x264) ile çalışan modlar — `use_gpu=True` verilse bile GPU kullanılmaz.
+# "container" dosyadaki gerçek anahtar, "remux" ise onun kısa/eş anlamlı adıdır.
+CPU_ONLY_MODES: Tuple[str, ...] = ("retro_grain", "lossless", "container", "remux")
+
+GPU_ENCODERS: Tuple[str, ...] = ("h264_nvenc", "h264_amf", "h264_qsv")
+
+
+# --------------------------------------------------------------------------- #
+# Alt süreç yardımcıları (konsol penceresi açmadan)
+# --------------------------------------------------------------------------- #
+
+def hidden_subprocess_kwargs() -> Dict[str, object]:
+    """Windows'ta siyah konsol penceresi açılmasını engelleyen kwargs."""
+    kwargs: Dict[str, object] = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        kwargs["startupinfo"] = si
+    return kwargs
+
+
+def run_hidden(cmd: Sequence[str], timeout: Optional[float] = None,
+               cwd: Optional[str] = None) -> subprocess.CompletedProcess:
+    """Komutu penceresiz çalıştırır ve tamamlanmasını bekler."""
+    kwargs = hidden_subprocess_kwargs()
+    return subprocess.run(
+        list(cmd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        timeout=timeout,
+        cwd=cwd,
+        **kwargs,
+    )
+
+
+def popen_hidden(cmd: Sequence[str], cwd: Optional[str] = None) -> subprocess.Popen:
+    """Komutu penceresiz başlatır (Popen)."""
+    kwargs = hidden_subprocess_kwargs()
+    return subprocess.Popen(
+        list(cmd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        cwd=cwd,
+        **kwargs,
+    )
+
+
+def decode_bytes(data: bytes) -> str:
+    """Windows çıktılarını güvenli biçimde metne çevirir."""
+    if not data:
+        return ""
+    for enc in ("utf-8", "cp857", "cp1254"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+# --------------------------------------------------------------------------- #
+# GPU (donanım) kodlayıcı algılama
+# --------------------------------------------------------------------------- #
+
+# Denenecek kodlayıcılar: (kodlayıcı adı, kullanıcı etiketi, test piksel formatı)
+_HW_ENCODER_CANDIDATES: Tuple[Tuple[str, str, str], ...] = (
+    ("h264_nvenc", "NVIDIA NVENC", "yuv420p"),
+    ("h264_amf", "AMD AMF", "yuv420p"),
+    ("h264_qsv", "Intel QSV", "nv12"),
+)
+
+# ffmpeg_path bazlı bellek içi önbellek
+_HW_ENCODER_CACHE: Dict[str, Tuple[str, str]] = {}
+
+
+def detect_hw_encoder(ffmpeg_path: str = "ffmpeg") -> Tuple[str, str]:
+    """Çalışan donanım (GPU) H.264 kodlayıcısını mini testle algılar.
+
+    Sırayla NVIDIA NVENC → AMD AMF → Intel QSV denenir; hiçbiri çalışmazsa
+    ("libx264", "CPU (x264)") döner. Sonuç ffmpeg_path bazlı önbelleğe alınır.
+    """
+    key = str(ffmpeg_path or "ffmpeg")
+    cached = _HW_ENCODER_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    for encoder, label, pix_fmt in _HW_ENCODER_CANDIDATES:
+        cmd = [
+            key, "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=black:s=256x256:d=1",
+            "-frames:v", "1",
+            "-c:v", encoder,
+            "-pix_fmt", pix_fmt,
+            "-f", "null", "-",
+        ]
+        try:
+            proc = run_hidden(cmd, timeout=5)
+        except Exception:
+            continue
+        if proc.returncode == 0:
+            result = (encoder, label)
+            _HW_ENCODER_CACHE[key] = result
+            return result
+
+    result = ("libx264", "CPU (x264)")
+    _HW_ENCODER_CACHE[key] = result
+    return result
+
+
+def compute_gop(info: "MediaInfo") -> int:
+    """1 saniyelik keyframe (GOP) aralığı: max(15, min(60, round(fps)))."""
+    fps = info.fps if (info.fps and 0 < info.fps < 1000) else 30.0
+    try:
+        return max(15, min(60, int(round(float(fps)))))
+    except (TypeError, ValueError):
+        return 30
+
+
+# --------------------------------------------------------------------------- #
+# Veri sınıfları
+# --------------------------------------------------------------------------- #
+
+def _safe_float(value, default: Optional[float] = None) -> Optional[float]:
+    try:
+        if value is None:
+            return default
+        f = float(value)
+        if f != f:  # NaN
+            return default
+        return f
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(value, default: int = 0) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_fps(rate: Optional[str]) -> Optional[float]:
+    """'30000/1001' veya '25' biçimindeki oranı ondalık FPS'e çevirir."""
+    if not rate:
+        return None
+    try:
+        if "/" in str(rate):
+            num, den = str(rate).split("/", 1)
+            den_f = float(den)
+            if den_f == 0:
+                return None
+            val = float(num) / den_f
+        else:
+            val = float(rate)
+        if val <= 0 or val > 1000:
+            return None
+        return round(val, 3)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+@dataclass
+class MediaInfo:
+    """Bir medya dosyasının FFprobe'dan çıkarılan özeti."""
+
+    path: str = ""
+    size: int = 0
+    duration: float = 0.0
+    format_name: str = ""
+    format_long_name: str = ""
+    bit_rate: int = 0
+
+    # Video
+    has_video: bool = False
+    video_codec: str = ""
+    video_codec_long: str = ""
+    video_profile: str = ""
+    width: int = 0
+    height: int = 0
+    fps: Optional[float] = None
+    pix_fmt: str = ""
+    color_range: str = ""
+    color_space: str = ""
+    video_bit_rate: int = 0
+    video_tag: str = ""
+    rotation: int = 0
+    nb_frames: int = 0
+
+    # Ses
+    has_audio: bool = False
+    audio_codec: str = ""
+    audio_profile: str = ""
+    audio_sample_rate: int = 0
+    audio_channels: int = 0
+    audio_channel_layout: str = ""
+    audio_bit_rate: int = 0
+
+    # Kapsayıcı etiketleri
+    tags: Dict[str, str] = field(default_factory=dict)
+    video_tags: Dict[str, str] = field(default_factory=dict)
+    audio_tags: Dict[str, str] = field(default_factory=dict)
+    raw: Dict[str, object] = field(default_factory=dict)
+
+    # ----- Türetilmiş özellikler ----- #
+    @property
+    def has_odd_dimensions(self) -> bool:
+        return bool(self.width and self.height and (self.width % 2 or self.height % 2))
+
+    @property
+    def is_full_range(self) -> bool:
+        cr = (self.color_range or "").lower()
+        if cr in ("pc", "full", "jpeg"):
+            return True
+        return (self.pix_fmt or "").lower().startswith("yuvj")
+
+    @property
+    def video_is_h264(self) -> bool:
+        return (self.video_codec or "").lower() == "h264"
+
+    @property
+    def audio_is_aac(self) -> bool:
+        return (self.audio_codec or "").lower() == "aac"
+
+    @property
+    def audio_is_mp4_safe(self) -> bool:
+        return (self.audio_codec or "").lower() in MP4_SAFE_AUDIO_CODECS
+
+    @property
+    def audio_sample_rate_ok(self) -> bool:
+        return (self.audio_sample_rate >= 32000
+                and self.audio_sample_rate in STANDARD_SAMPLE_RATES)
+
+    @property
+    def video_copy_safe(self) -> bool:
+        """Akıllı Mod'da yeniden kodlamadan MP4'e kopyalanabilir mi?"""
+        return (
+            self.video_is_h264
+            and (self.pix_fmt or "").lower() == "yuv420p"
+            and not self.has_odd_dimensions
+        )
+
+    @property
+    def resolution_text(self) -> str:
+        if self.width and self.height:
+            return f"{self.width}x{self.height}"
+        return "—"
+
+    def short_badge(self) -> str:
+        """Kart üzerinde gösterilecek kısa teknik özet, ör. 'MJPEG 2560x1440'."""
+        codec = (self.video_codec or "?").upper()
+        return f"{codec} {self.resolution_text}"
+
+
+class MediaEngineError(RuntimeError):
+    """FFprobe / FFmpeg kaynaklı hatalar."""
+
+
+# --------------------------------------------------------------------------- #
+# FFprobe analizi
+# --------------------------------------------------------------------------- #
+
+def _clean_tags(tags) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for key, value in (tags or {}).items():
+        if isinstance(value, (str, int, float)):
+            out[str(key)] = str(value)
+    return out
+
+
+def analyze_media(path: str, ffprobe_path: str = "ffprobe",
+                  timeout: float = 120.0) -> MediaInfo:
+    """Bir medya dosyasını FFprobe ile analiz eder."""
+    if not path or not os.path.isfile(path):
+        raise MediaEngineError(f"Dosya bulunamadı: {path}")
+
+    cmd = [
+        ffprobe_path, "-v", "error", "-hide_banner",
+        "-print_format", "json",
+        "-show_format", "-show_streams",
+        "-i", path,
+    ]
+    try:
+        proc = run_hidden(cmd, timeout=timeout)
+    except FileNotFoundError as exc:
+        raise MediaEngineError(f"FFprobe çalıştırılamadı: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise MediaEngineError("FFprobe zaman aşımına uğradı.") from exc
+
+    stderr = decode_bytes(proc.stderr).strip()
+    stdout = decode_bytes(proc.stdout).strip()
+    if proc.returncode != 0 or not stdout:
+        raise MediaEngineError(f"FFprobe analiz hatası: {stderr or 'bilinmeyen hata'}")
+
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise MediaEngineError(f"FFprobe çıktısı okunamadı: {exc}") from exc
+
+    return parse_probe_json(data, path)
+
+
+def parse_probe_json(data: dict, path: str = "") -> MediaInfo:
+    """FFprobe JSON çıktısını MediaInfo'ya dönüştürür."""
+    info = MediaInfo(path=path, raw=data)
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+
+    info.format_name = str(fmt.get("format_name") or "")
+    info.format_long_name = str(fmt.get("format_long_name") or "")
+    info.bit_rate = _safe_int(fmt.get("bit_rate"))
+    info.size = _safe_int(fmt.get("size"))
+    if not info.size and path and os.path.isfile(path):
+        try:
+            info.size = os.path.getsize(path)
+        except OSError:
+            info.size = 0
+    info.tags = _clean_tags(fmt.get("tags"))
+    info.duration = _safe_float(fmt.get("duration"), 0.0) or 0.0
+
+    video_stream = None
+    audio_stream = None
+    for st in streams:
+        ctype = st.get("codec_type")
+        disposition = st.get("disposition") or {}
+        if ctype == "video" and not disposition.get("attached_pic"):
+            if video_stream is None:
+                video_stream = st
+        elif ctype == "audio" and audio_stream is None:
+            audio_stream = st
+
+    if video_stream is not None:
+        v = video_stream
+        info.has_video = True
+        info.video_codec = str(v.get("codec_name") or "")
+        info.video_codec_long = str(v.get("codec_long_name") or "")
+        info.video_profile = str(v.get("profile") or "")
+        info.width = _safe_int(v.get("width"))
+        info.height = _safe_int(v.get("height"))
+        info.fps = parse_fps(v.get("avg_frame_rate")) or parse_fps(v.get("r_frame_rate"))
+        info.pix_fmt = str(v.get("pix_fmt") or "")
+        info.color_range = str(v.get("color_range") or "")
+        info.color_space = str(v.get("color_space") or "")
+        info.video_bit_rate = _safe_int(v.get("bit_rate"))
+        info.video_tag = str(v.get("codec_tag_string") or "")
+        info.nb_frames = _safe_int(v.get("nb_frames"))
+        info.video_tags = _clean_tags(v.get("tags"))
+        rot = _safe_int(v.get("rotation"), 0)
+        if not rot:
+            for sd in v.get("side_data_list") or []:
+                if isinstance(sd, dict) and sd.get("rotation") is not None:
+                    rot = _safe_int(sd.get("rotation"))
+                    break
+        info.rotation = rot
+        if not info.duration:
+            info.duration = _safe_float(v.get("duration"), 0.0) or 0.0
+
+    if audio_stream is not None:
+        a = audio_stream
+        info.has_audio = True
+        info.audio_codec = str(a.get("codec_name") or "")
+        info.audio_profile = str(a.get("profile") or "")
+        info.audio_sample_rate = _safe_int(a.get("sample_rate"))
+        info.audio_channels = _safe_int(a.get("channels"))
+        info.audio_channel_layout = str(a.get("channel_layout") or "")
+        info.audio_bit_rate = _safe_int(a.get("bit_rate"))
+        info.audio_tags = _clean_tags(a.get("tags"))
+        if not info.duration:
+            info.duration = _safe_float(a.get("duration"), 0.0) or 0.0
+
+    return info
+
+
+# --------------------------------------------------------------------------- #
+# FFmpeg komut üretimi
+# --------------------------------------------------------------------------- #
+
+def build_video_filters(info: MediaInfo, mode_key: str, rotate: int = 0) -> List[str]:
+    """Yalnızca yeniden kodlamada uygulanacak video filtrelerini döndürür.
+
+    * Full-range (pc / yuvj*) kaynaklar (CRF 0 hariç) TV aralığına ölçeklenir.
+    * İsteğe bağlı 90/180/270 döndürme (full-range ölçeklemeden sonra,
+      pad filtresinden önce) eklenir; otomatik döndürme ASLA yapılmaz.
+    * Tek sayılık genişlik/yükseklik için 1 piksellik siyah kenar eklenir.
+    * ASLA küçültme veya kırpma (crop) eklenmez.
+    """
+    filters: List[str] = []
+    if mode_key != "lossless" and info.is_full_range:
+        filters.append("scale=in_range=full:out_range=tv:flags=accurate_rnd+full_chroma_int")
+    try:
+        rot = int(rotate or 0)
+    except (TypeError, ValueError):
+        rot = 0
+    if rot == 90:
+        filters.append("transpose=1")
+    elif rot == 180:
+        filters.extend(["hflip", "vflip"])
+    elif rot == 270:
+        filters.append("transpose=2")
+    if info.has_odd_dimensions:
+        filters.append("pad=ceil(iw/2)*2:ceil(ih/2)*2")
+    return filters
+
+
+def build_audio_arguments(info: MediaInfo, enhance_audio: bool = False) -> List[str]:
+    """Ses akışı için FFmpeg argümanlarını üretir.
+
+    `enhance_audio=True` ise AAC zaten olsa bile yeniden kodlanır ve hafif
+    iyileştirme filtresi (`highpass` + `loudnorm`) uygulanır.
+    """
+    if not info.has_audio:
+        return ["-an"]
+
+    if enhance_audio:
+        args = ["-c:a", "aac"]
+        args += ["-b:a", "128k" if info.audio_channels <= 1 else "192k"]
+        # loudnorm dahili olarak 192 kHz'e yükseltir; çıktıyı her zaman
+        # standart bir örnekleme oranına sabitle (aksi halde 96000/192000 çıkar).
+        if info.audio_sample_rate_ok:
+            args += ["-ar", str(int(info.audio_sample_rate))]
+        else:
+            args += ["-ar", "44100"]
+        args += ["-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11"]
+        return args
+
+    if info.audio_is_mp4_safe:
+        # AAC (veya MP3) zaten MP4 uyumlu → olduğu gibi kopyala
+        return ["-c:a", "copy"]
+
+    args = ["-c:a", "aac"]
+    args += ["-b:a", "128k" if info.audio_channels <= 1 else "192k"]
+    if not info.audio_sample_rate_ok:
+        args += ["-ar", "44100"]
+    return args
+
+
+def is_video_copy_mode(info: MediaInfo, mode_key: str, rotate: int = 0) -> bool:
+    """Seçilen modda video yeniden kodlanmayacak mı?
+
+    * `container` (remux) her zaman kopyalar.
+    * `smart`, `retro_grain` ve `retro_fast`: kaynak zaten H.264 + yuv420p + çift
+      boyutluysa ve döndürme (rotate) 0 ise kopyalar (can_copy_video).
+    * Döndürme (rotate != 0) seçiliyse kopyalama devre dışı bırakılır ki her
+      oynatıcıda kesin doğru açılsın.
+    """
+    if mode_key == "container" or mode_key == "remux":
+        return True
+    if mode_key in ("smart", "retro_grain", "retro_fast") and info.video_copy_safe:
+        try:
+            rot = int(rotate or 0)
+        except (TypeError, ValueError):
+            rot = 0
+        return rot == 0
+    return False
+
+
+def _gpu_video_arguments(encoder: str, mode_key: str) -> List[str]:
+    """GPU kodlayıcı için kalite seviyesine uygun argümanları üretir (ASLA -crf)."""
+    level = {"quality": "high", "smart": "smart", "balanced": "balanced",
+             "retro_fast": "retro_fast"}.get(mode_key, "smart")
+    if encoder == "h264_nvenc":
+        preset, cq = {"high": ("p6", 16), "smart": ("p5", 18), "balanced": ("p4", 21),
+                      "retro_fast": ("p6", 14)}[level]
+        return [
+            "-c:v", "h264_nvenc",
+            "-preset", preset, "-rc", "vbr", "-cq", str(cq), "-b:v", "0",
+            "-profile:v", "high", "-pix_fmt", "yuv420p", "-color_range", "tv",
+        ]
+    if encoder == "h264_amf":
+        quality, qp = {"high": ("quality", 16), "smart": ("quality", 18),
+                       "balanced": ("balanced", 21),
+                       "retro_fast": ("quality", 14)}[level]
+        return [
+            "-c:v", "h264_amf",
+            "-quality", quality, "-rc", "cqp",
+            "-qp_i", str(qp), "-qp_p", str(qp), "-qp_b", str(qp),
+            "-profile:v", "high", "-pix_fmt", "yuv420p", "-color_range", "tv",
+        ]
+    if encoder == "h264_qsv":
+        preset, gq = {"high": ("slow", 16), "smart": ("medium", 18),
+                      "balanced": ("faster", 21),
+                      "retro_fast": ("slow", 14)}[level]
+        return [
+            "-c:v", "h264_qsv",
+            "-preset", preset, "-global_quality", str(gq), "-look_ahead", "0",
+            "-profile:v", "high", "-pix_fmt", "nv12", "-color_range", "tv",
+        ]
+    return []
+
+
+def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
+                         ffmpeg_path: str = "ffmpeg",
+                         with_progress: bool = True,
+                         use_gpu: bool = True, hw_encoder: str = "libx264",
+                         rotate: int = 0, enhance_audio: bool = False) -> List[str]:
+    """Dönüştürme için FFmpeg komutunu (argüman listesi) üretir.
+
+    * `use_gpu` / `hw_encoder`: yalnızca yeniden kodlama gereken smart,
+      quality (high), balanced ve retro_fast modlarında GPU kullanılır;
+      remux/container, lossless (CRF 0), retro_grain (x264 -tune grain) ve
+      smart/retro copy CPU/kopya kalır.
+    * `CPU_ONLY_MODES` içindeki modlarda (`retro_grain`, `lossless`, `container`,
+      `remux`) `use_gpu=True` verilse bile GPU güvenle devre dışı bırakılır.
+    * `rotate`: 0/90/180/270 — 0 ise döndürme filtresi eklenmez.
+    * `enhance_audio`: açıksa (container hariç) ses AAC'ye yeniden kodlanır.
+
+    Not: `-map_metadata` argümanlarında ASLA `?` kullanılmaz.
+    """
+    if mode_key not in MODES:
+        raise MediaEngineError(f"Bilinmeyen dönüştürme modu: {mode_key}")
+    if not info.has_video:
+        raise MediaEngineError("Kaynak dosyada video akışı bulunamadı.")
+
+    # CPU'ya özel modlarda (Birebir Retro, kayıpsız, remux) GPU asla kullanılmaz.
+    if mode_key in CPU_ONLY_MODES:
+        use_gpu = False
+
+    mode = MODES[mode_key]
+    try:
+        rot = int(rotate or 0)
+    except (TypeError, ValueError):
+        rot = 0
+    if rot not in (0, 90, 180, 270):
+        rot = 0
+
+    cmd: List[str] = [
+        ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-fflags", "+genpts",
+        "-i", info.path,
+    ]
+
+    # Akış seçimi: yalnızca ilk video ve (varsa) ilk ses akışı
+    cmd += ["-map", "0:v:0"]
+    if info.has_audio:
+        cmd += ["-map", "0:a:0"]
+    cmd += ["-sn", "-dn"]
+
+    # Metadata aktarımı — '?' karakteri YASAK
+    cmd += ["-map_metadata", "0"]
+    cmd += ["-map_metadata:s:v", "0:s:v"]
+    if info.has_audio:
+        cmd += ["-map_metadata:s:a", "0:s:a"]
+
+    video_copy = is_video_copy_mode(info, mode_key, rot)
+    gpu_active = (
+        not video_copy
+        and bool(use_gpu)
+        and hw_encoder in GPU_ENCODERS
+        and mode_key in GPU_ELIGIBLE_MODES
+    )
+    # Ses iyileştirme remux (container) modunda uygulanmaz
+    audio_enhance = bool(enhance_audio) and info.has_audio and mode_key != "container"
+    gop = compute_gop(info)
+
+    if video_copy:
+        cmd += ["-c:v", "copy"]
+        cmd += build_audio_arguments(info, enhance_audio=audio_enhance)
+    elif gpu_active:
+        cmd += _gpu_video_arguments(hw_encoder, mode_key)
+        cmd += ["-g", str(gop)]
+        filters = build_video_filters(info, mode_key, rot)
+        if filters:
+            cmd += ["-vf", ",".join(filters)]
+        cmd += build_audio_arguments(info, enhance_audio=audio_enhance)
+        cmd += ["-fps_mode", "vfr"]
+    else:
+        cmd += [
+            "-c:v", "libx264",
+            "-crf", str(mode["crf"]),
+            "-preset", str(mode["preset"]),
+        ]
+        if mode_key == "retro_grain":
+            # Retro kamera kumlanmasını (grain) koruyan x264 ayarı — yalnızca CPU.
+            cmd += ["-tune", "grain"]
+        if mode_key != "lossless":
+            # CRF 0 (kayıpsız) x264'te "high" profile tarafından desteklenmez;
+            # lossless modda profil belirtilmez (x264 otomatik seçer).
+            cmd += ["-profile:v", "high"]
+        cmd += [
+            "-pix_fmt", "yuv420p",
+            "-g", str(gop),
+            "-keyint_min", str(max(1, gop // 2)),
+        ]
+        if mode_key != "lossless":
+            cmd += ["-color_range", "tv"]
+
+        filters = build_video_filters(info, mode_key, rot)
+        if filters:
+            cmd += ["-vf", ",".join(filters)]
+
+        cmd += build_audio_arguments(info, enhance_audio=audio_enhance)
+        cmd += ["-fps_mode", "vfr"]
+
+    cmd += ["-avoid_negative_ts", "make_zero"]
+    cmd += ["-max_muxing_queue_size", "4096"]
+    cmd += ["-movflags", "+faststart+use_metadata_tags"]
+
+    if with_progress:
+        cmd += ["-progress", "pipe:1", "-nostats"]
+
+    cmd += ["-y", output_path]
+    return cmd
+
+
+# --------------------------------------------------------------------------- #
+# Thumbnail (önizleme karesi)
+# --------------------------------------------------------------------------- #
+
+def extract_thumbnail(info: MediaInfo, output_png: str, ffmpeg_path: str = "ffmpeg",
+                      max_width: int = 320, timeout: float = 45.0) -> bool:
+    """Videodan küçük bir önizleme karesi çıkarır. Başarılıysa True döner."""
+    if not info.path:
+        return False
+    duration = info.duration or 0.0
+    # Videonun %20'si (en fazla 5 sn) — ilk kareler siyah olabilir
+    seek = min(5.0, max(0.0, duration * 0.2)) if duration > 0 else 0.0
+    parent = os.path.dirname(os.path.abspath(output_png))
+    os.makedirs(parent, exist_ok=True)
+    scale = f"scale=w='min({max_width},iw)':h=-2:flags=lanczos"
+    attempts = [
+        ["-ss", f"{seek:.3f}", "-i", info.path],
+        ["-i", info.path],
+    ]
+    for input_args in attempts:
+        cmd = [ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error"] + input_args + [
+            "-frames:v", "1", "-vf", scale, "-q:v", "3", "-y", output_png,
+        ]
+        try:
+            proc = run_hidden(cmd, timeout=timeout)
+        except Exception:
+            continue
+        if proc.returncode == 0 and os.path.isfile(output_png) and os.path.getsize(output_png) > 0:
+            return True
+    return False
+
+
+# --------------------------------------------------------------------------- #
+# Çıktı doğrulama
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class VerifyResult:
+    ok: bool = False
+    messages: List[str] = field(default_factory=list)
+    output: Optional[MediaInfo] = None
+
+
+def verify_output(output_path: str, source: MediaInfo, ffprobe_path: str = "ffprobe",
+                  was_copy: bool = False) -> VerifyResult:
+    """Dönüştürülen MP4'ü FFprobe ile doğrular."""
+    result = VerifyResult()
+
+    if not os.path.isfile(output_path):
+        result.messages.append("Çıktı dosyası oluşmadı.")
+        return result
+    if os.path.getsize(output_path) <= 0:
+        result.messages.append("Çıktı dosyası boş (0 bayt).")
+        return result
+
+    try:
+        out_info = analyze_media(output_path, ffprobe_path)
+    except MediaEngineError as exc:
+        result.messages.append(f"Çıktı okunamadı: {exc}")
+        return result
+    result.output = out_info
+
+    ok = True
+    if not out_info.has_video:
+        result.messages.append("Çıktıda video akışı yok.")
+        ok = False
+    else:
+        if out_info.width <= 0 or out_info.height <= 0:
+            result.messages.append("Çıktı çözünürlüğü geçersiz.")
+            ok = False
+        elif source.width and source.height:
+            # Tek piksel pad toleransı dışında çözünürlük aynı kalmalı
+            expected_w = source.width + (1 if source.width % 2 else 0)
+            expected_h = source.height + (1 if source.height % 2 else 0)
+            if (out_info.width not in (source.width, expected_w)
+                    or out_info.height not in (source.height, expected_h)):
+                result.messages.append(
+                    f"Çözünürlük beklenenden farklı: {out_info.resolution_text} "
+                    f"(kaynak {source.resolution_text})."
+                )
+                ok = False
+        if not was_copy and out_info.pix_fmt and out_info.pix_fmt != "yuv420p":
+            result.messages.append(
+                f"Uyarı: piksel formatı yuv420p değil ({out_info.pix_fmt})."
+            )
+
+    if source.has_audio and not out_info.has_audio:
+        result.messages.append("Kaynakta ses varken çıktıda ses akışı yok.")
+        ok = False
+
+    if source.duration > 0:
+        tolerance = max(1.0, source.duration * 0.02)
+        if out_info.duration <= 0:
+            result.messages.append("Çıktı süresi okunamadı.")
+            ok = False
+        elif abs(out_info.duration - source.duration) > tolerance:
+            result.messages.append(
+                f"Süre uyumsuzluğu: kaynak {source.duration:.2f} sn, "
+                f"çıktı {out_info.duration:.2f} sn."
+            )
+            ok = False
+
+    result.ok = ok
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Dosya / klasör tarama yardımcıları
+# --------------------------------------------------------------------------- #
+
+def extension_summary(folder: str, include_subfolders: bool = True,
+                      limit: int = 8) -> List[Tuple[str, int]]:
+    """Klasördeki dosya uzantılarını (adet ile) döndürür — bilgi mesajları için."""
+    counts: Dict[str, int] = {}
+
+    def _add(name: str) -> None:
+        ext = os.path.splitext(name)[1].lower() or "(uzantısız)"
+        counts[ext] = counts.get(ext, 0) + 1
+
+    try:
+        if include_subfolders:
+            for _root, _dirs, files in os.walk(folder):
+                for name in files:
+                    _add(name)
+        else:
+            for name in os.listdir(folder):
+                if os.path.isfile(os.path.join(folder, name)):
+                    _add(name)
+    except OSError:
+        return []
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return ordered[:limit]
+
+
+def is_video_file(path: str, extensions: Sequence[str] = ALL_VIDEO_EXTENSIONS) -> bool:
+    """Dosya, verilen uzantı listesine göre video mu?"""
+    return os.path.splitext(path)[1].lower() in tuple(e.lower() for e in extensions)
+
+
+def scan_folder(folder: str, include_subfolders: bool = True,
+                extensions: Sequence[str] = DEFAULT_VIDEO_EXTENSIONS) -> List[str]:
+    """Klasörü (isteğe bağlı alt klasörlerle) tarar ve video dosyalarını döndürür."""
+    exts = tuple(e.lower() for e in extensions)
+    found: List[str] = []
+    try:
+        if include_subfolders:
+            for root, dirs, files in os.walk(folder):
+                dirs.sort(key=lambda s: s.lower())
+                for name in sorted(files, key=lambda s: s.lower()):
+                    if os.path.splitext(name)[1].lower() in exts:
+                        found.append(os.path.join(root, name))
+        else:
+            for name in sorted(os.listdir(folder), key=lambda s: s.lower()):
+                full = os.path.join(folder, name)
+                if os.path.isfile(full) and os.path.splitext(name)[1].lower() in exts:
+                    found.append(full)
+    except OSError:
+        return found
+    return found
