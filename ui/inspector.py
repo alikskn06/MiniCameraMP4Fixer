@@ -62,9 +62,35 @@ def _time_text(timestamp: Optional[float]) -> str:
         return "—"
 
 
-def _best_date(meta: Dict[str, str], tz: dt.tzinfo) -> str:
+def _local_date_text(value: str) -> str:
+    """ISO-8601 tarih metnini (...Z veya +03:00) yerel '%d.%m.%Y %H:%M' biçimine çevirir.
+
+    Yalnızca görünüm içindir; ayrıştırılamayan değerlerde ham metin korunur.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "—"
+    candidate = text
+    if candidate[-1:] in ("Z", "z"):
+        candidate = candidate[:-1] + "+00:00"
+    if " " in candidate and "T" not in candidate:
+        candidate = candidate.replace(" ", "T", 1)
+    try:
+        parsed = dt.datetime.fromisoformat(candidate)
+    except ValueError:
+        return text
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone()
+    return parsed.strftime("%d.%m.%Y %H:%M")
+
+
+def _best_date(meta: Dict[str, str], tz: dt.tzinfo, fallback_raw: bool = False) -> str:
     candidate = md.pick_date(meta, "", tz, use_file_time=False)
     if candidate is None:
+        if fallback_raw:
+            raw = _get(meta, "creation_time", "CreationTime")
+            if raw:
+                return _local_date_text(raw)
         return "—"
     return f"{candidate.display()}  ({candidate.source})"
 
@@ -186,7 +212,7 @@ def collect_rows(job: Job, tools: ToolsManager, tz_value: str) -> List[Tuple[str
     # ---- Tarih & metadata ---- #
     rows.append((SECTION, "Tarih ve Metadata (ExifTool)"))
     rows.append((ROW, "En iyi tarih (öncelikli)", _best_date(src_meta, tz),
-                 _best_date(out_meta, tz)))
+                 _best_date(out_meta, tz, fallback_raw=True)))
     for label, keys in (
         ("DateTimeOriginal",
          ("EXIF:DateTimeOriginal", "QuickTime:DateTimeOriginal",
@@ -198,7 +224,8 @@ def collect_rows(job: Job, tools: ToolsManager, tz_value: str) -> List[Tuple[str
         ("Media/Track CreateDate",
          ("QuickTime:MediaCreateDate", "QuickTime:TrackCreateDate")),
     ):
-        rows.append((ROW, label, _val(_get(src_meta, *keys)), _val(_get(out_meta, *keys))))
+        rows.append((ROW, label, _val(_get(src_meta, *keys)),
+                     _local_date_text(_get(out_meta, *keys))))
 
     # ---- Kamera & konum ---- #
     rows.append((SECTION, "Kamera ve Konum"))

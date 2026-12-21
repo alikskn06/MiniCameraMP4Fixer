@@ -313,7 +313,6 @@ object MediaEngine {
             "+faststart"
         }
         args += listOf(
-            "-fflags", "+genpts",
             "-fps_mode", "vfr",
             "-avoid_negative_ts", "make_zero",
             "-movflags", movflags,

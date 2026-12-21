@@ -121,7 +121,14 @@ def test_mjpeg_pcm_odd_dimensions() -> None:
     check(flag_values(cmd, "-map_metadata:s:a") == ["0:s:a"], "-map_metadata:s:a 0:s:a")
     check("-progress" in cmd and "pipe:1" in cmd, "-progress pipe:1")
     check(cmd[-1] == "C:/out/test.tmp.mp4" and cmd[-2] == "-y", "çıktı yolu sonda ve -y ile")
-    check("+genpts" in cmd, "-fflags +genpts")
+    genpts_positions = [i for i, token in enumerate(cmd) if token == "+genpts"]
+    input_position = cmd.index("-i") if "-i" in cmd else -1
+    check(
+        len(genpts_positions) == 1
+        and 0 < genpts_positions[0] < input_position
+        and cmd[genpts_positions[0] - 1] == "-fflags",
+        "-fflags +genpts yalnızca -i öncesinde ve toplam 1 kez",
+    )
     assert_no_question_mark(cmd, "MJPEG senaryosu")
 
     print("\n2) PCM stereo 48 kHz")

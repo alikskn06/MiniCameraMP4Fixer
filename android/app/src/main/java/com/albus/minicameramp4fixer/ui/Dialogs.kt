@@ -37,6 +37,11 @@ import com.albus.minicameramp4fixer.core.MetadataHelper
 import com.albus.minicameramp4fixer.core.QueueItem
 import com.albus.minicameramp4fixer.core.StorageHelper
 import com.albus.minicameramp4fixer.core.UiMessage
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,9 +122,37 @@ fun ModePickerSheet(onDismiss: () -> Unit) {
     }
 }
 
+private val outputDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm", Locale.US)
+
+/**
+ * Inspector çıktı sütunundaki ISO-8601 tarih metnini (...Z veya +03:00) yerel saat
+ * diliminde "dd.MM.yyyy HH:mm" biçimine çevirir. Parse edilemezse ham metni korur.
+ * Yalnızca görünüm içindir; metadata/FFmpeg mantığına dokunmaz.
+ */
+private fun formatOutputDate(raw: String): String {
+    val text = raw.trim()
+    if (text.isEmpty()) return ""
+    val normalized = text.replace(' ', 'T')
+    return try {
+        OffsetDateTime.parse(normalized, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+            .atZoneSameInstant(ZoneId.systemDefault())
+            .format(outputDateFormatter)
+    } catch (e: DateTimeParseException) {
+        try {
+            LocalDateTime.parse(normalized, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                .format(outputDateFormatter)
+        } catch (e2: DateTimeParseException) {
+            text
+        }
+    }
+}
+
 @Composable
-private fun CompareRow(label: String, source: String, output: String) {
+private fun CompareRow(label: String, source: String, output: String, singleLine: Boolean = false) {
     val unknown = stringResource(R.string.value_unknown)
+    val maxLines = if (singleLine) 1 else Int.MAX_VALUE
+    val overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Text(
             text = label,
@@ -127,12 +160,20 @@ private fun CompareRow(label: String, source: String, output: String) {
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Text(text = source.ifBlank { unknown }, modifier = Modifier.weight(0.33f), style = MaterialTheme.typography.bodySmall)
+        Text(
+            text = source.ifBlank { unknown },
+            modifier = Modifier.weight(0.33f),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = maxLines,
+            overflow = overflow
+        )
         Text(
             text = output.ifBlank { unknown },
             modifier = Modifier.weight(0.33f),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = maxLines,
+            overflow = overflow
         )
     }
 }
@@ -190,7 +231,9 @@ fun InspectorDialog(item: QueueItem, onDismiss: () -> Unit) {
     val sizeSrc = formatBytes(context, item.sizeBytes)
     val sizeOut = if (item.outputSizeBytes > 0) formatBytes(context, item.outputSizeBytes) else ""
     val dateSrc = MetadataHelper.formatDate(resolved?.local) ?: ""
-    val dateOut = out?.let { MetadataHelper.pickTag(it.formatTags, "creation_time") } ?: ""
+    val dateOut = out?.let { o ->
+        formatOutputDate(MetadataHelper.pickTag(o.formatTags, "creation_time") ?: "")
+    } ?: ""
     val dateSourceSrc = resolved?.let {
         stringResource(if (it.fromEmbedded) R.string.date_source_embedded else R.string.date_source_file)
     } ?: ""
@@ -280,8 +323,13 @@ fun InspectorDialog(item: QueueItem, onDismiss: () -> Unit) {
                 CompareRow(stringResource(R.string.field_audio_rate), rateSrc, rateOut ?: "")
                 CompareRow(stringResource(R.string.field_duration), durSrc, durOut ?: "")
                 CompareRow(stringResource(R.string.field_size), sizeSrc, sizeOut)
-                CompareRow(stringResource(R.string.field_date), dateSrc, dateOut)
-                CompareRow(stringResource(R.string.field_date_source), dateSourceSrc, dateSourceOut)
+                CompareRow(stringResource(R.string.field_date), dateSrc, dateOut, singleLine = true)
+                CompareRow(
+                    stringResource(R.string.field_date_source),
+                    dateSourceSrc,
+                    dateSourceOut,
+                    singleLine = true
+                )
                 CompareRow(stringResource(R.string.field_camera), cameraSrc, cameraOut)
                 CompareRow(stringResource(R.string.field_artist), artistSrc, artistOut)
                 CompareRow(stringResource(R.string.field_location), locSrc, locOut)
