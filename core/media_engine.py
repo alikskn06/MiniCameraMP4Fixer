@@ -732,14 +732,14 @@ def build_audio_arguments(info: MediaInfo, enhance_audio: bool = False) -> List[
             args += ["-ar", str(int(info.audio_sample_rate))]
         else:
             args += ["-ar", "44100"]
-        args += ["-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11"]
+        args += ["-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=async=1:first_pts=0"]
         return args
 
     if info.audio_is_mp4_safe:
         # AAC (veya MP3) zaten MP4 uyumlu → olduğu gibi kopyala
         return ["-c:a", "copy"]
 
-    args = ["-c:a", "aac"]
+    args = ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac"]
     args += ["-b:a", "128k" if info.audio_channels <= 1 else "192k"]
     if not info.audio_sample_rate_ok:
         args += ["-ar", "44100"]

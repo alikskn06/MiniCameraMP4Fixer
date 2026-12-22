@@ -283,14 +283,14 @@ object MediaEngine {
                 }
                 enhanceNow -> {
                     args += listOf("-c:a", "aac", "-b:a", bitrate)
-                    args += listOf("-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11")
+                    args += listOf("-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=async=1:first_pts=0")
                     args += listOf("-ar", targetRate.toString())
                     expectedRate = targetRate
                     enhanceApplied = true
                 }
                 else -> {
                     // AAC dışı ses veya kapsayıcı dışı yeniden kodlama: AAC'ye çevir.
-                    args += listOf("-c:a", "aac", "-b:a", bitrate)
+                    args += listOf("-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", bitrate)
                     args += listOf("-ar", targetRate.toString())
                     expectedRate = targetRate
                 }
