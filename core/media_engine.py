@@ -554,6 +554,11 @@ def _scale_filter_for(info: "MediaInfo") -> str:
     if source:
         scale += f":in_color_matrix={source}"
     scale += f":out_color_matrix={target}"
+    # VUI başlığında "unknown" kalmasını önlemek için hedef etiketleri zincire yaz.
+    scale += (
+        f",setparams=range=tv:color_primaries={target}"
+        f":color_trc={target}:colorspace={target}"
+    )
     return scale
 
 

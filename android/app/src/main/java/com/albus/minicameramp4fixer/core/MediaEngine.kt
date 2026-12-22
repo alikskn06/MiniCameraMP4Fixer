@@ -146,6 +146,8 @@ object MediaEngine {
         }
         if (sourceMatrix.isNotEmpty()) sb.append(":in_color_matrix=$sourceMatrix")
         sb.append(":out_color_matrix=$target")
+        // VUI başlığında "unknown" kalmasını önlemek için hedef etiketleri zincire yaz.
+        sb.append(",setparams=range=tv:color_primaries=$target:color_trc=$target:colorspace=$target")
         return sb.toString()
     }
 
