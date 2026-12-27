@@ -2,6 +2,7 @@ package com.albus.minicameramp4fixer.core
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -85,6 +86,7 @@ object StorageHelper {
 
     /** Hızlı test çıktıları için ad eki (<ad>_test.mp4). */
     const val TEST_SUFFIX = "_test"
+    private const val STAGED_SUFFIX = "_yeni"
 
     /** SAF kopyalama tamponu (64 KB). */
     const val COPY_BUFFER_BYTES = 64 * 1024
@@ -147,7 +149,7 @@ object StorageHelper {
         return result
     }
 
-    private fun queryLastModified(context: Context, uri: Uri): Long {
+    fun queryLastModified(context: Context, uri: Uri): Long {
         return try {
             context.contentResolver.query(
                 uri,
@@ -312,15 +314,15 @@ object StorageHelper {
         reserved: MutableSet<String>
     ): String? {
         val normalized = ConversionSettings.normalizeConflictPolicy(policy)
-        if (normalized == ConversionSettings.CONFLICT_OVERWRITE) {
-            reserved.add(preferredName.lowercase(Locale.US))
-            return preferredName
-        }
-        if (normalized == ConversionSettings.CONFLICT_SKIP) {
-            val key = preferredName.lowercase(Locale.US)
-            if (key in reserved || outputExistsIn(context, preferredName, outputTreeUri)) return null
-            reserved.add(key)
-            return preferredName
+        if (normalized != ConversionSettings.CONFLICT_RENAME) {
+            // Bu kuyrukta üretilen bir adı başka bir kaynak (a.avi / a.mov) ezmez, onun
+            // yüzünden atlanmaz da: sıradaki numaralı ad kullanılır.
+            val name = firstUnreservedName(preferredName, reserved)
+            val skip = normalized == ConversionSettings.CONFLICT_SKIP &&
+                outputExistsIn(context, name, outputTreeUri)
+            if (skip) return null
+            reserved.add(name.lowercase(Locale.US))
+            return name
         }
         var index = 0
         while (index < MAX_RENAME_ATTEMPTS) {
@@ -334,6 +336,11 @@ object StorageHelper {
         }
         return null
     }
+
+    fun firstUnreservedName(preferredName: String, reserved: Set<String>): String =
+        generateSequence(0) { it + 1 }
+            .map { renameCandidate(preferredName, it) }
+            .first { it.lowercase(Locale.US) !in reserved }
 
     /** Özel klasör seçiliyse orada, değilse varsayılan çıktı klasöründe var mı? */
     fun outputExistsIn(context: Context, displayName: String, outputTreeUri: String?): Boolean {
@@ -390,15 +397,8 @@ object StorageHelper {
         overwrite: Boolean
     ): OutputRef? {
         val resolver = context.contentResolver
-        if (overwrite) {
-            findMediaStoreOutputs(context, displayName).forEach { existing ->
-                try {
-                    resolver.delete(existing, null, null)
-                } catch (_: Exception) {
-                    // yoksay
-                }
-            }
-        }
+        // Eski çıktı yalnızca yenisi eksiksiz yazıldıktan sonra silinir (aşağıda).
+        val replaced = if (overwrite) findMediaStoreOutputs(context, displayName) else emptyList()
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
@@ -423,6 +423,8 @@ object StorageHelper {
                 put(MediaStore.Video.Media.DATE_ADDED, stamp / 1000)
             }
             resolver.update(uri, update, null, null)
+            // Yeni çıktı artık kalıcı: eskisi silinir ve boşalan ad yenisine verilir.
+            if (replaced.isNotEmpty()) replaceMediaStoreOutputs(resolver, replaced, uri, displayName)
             OutputRef(uri, null, tempFile.length())
         } catch (_: Exception) {
             try {
@@ -431,6 +433,21 @@ object StorageHelper {
                 // yoksay
             }
             null
+        }
+    }
+
+    private fun replaceMediaStoreOutputs(
+        resolver: ContentResolver,
+        replaced: List<Uri>,
+        newUri: Uri,
+        displayName: String
+    ) {
+        try {
+            replaced.forEach { resolver.delete(it, null, null) }
+            val rename = ContentValues().apply { put(MediaStore.Video.Media.DISPLAY_NAME, displayName) }
+            resolver.update(newUri, rename, null, null)
+        } catch (_: Exception) {
+            // Silinemez / adlandırılamazsa yeni çıktı sistemin verdiği adla kalır.
         }
     }
 
@@ -668,9 +685,11 @@ object StorageHelper {
         }
         val resolver = context.contentResolver
         return try {
-            if (overwrite) deleteTreeChild(context, treeUri, displayName)
+            // Üzerine yazarken önce geçici adla yazılır; eski çıktı ancak kopya bitince silinir.
+            val staged = overwrite && findTreeChildren(context, treeUri, displayName).isNotEmpty()
+            val writeName = if (staged) suffixedName(displayName, STAGED_SUFFIX) else displayName
             val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
-            val docUri = DocumentsContract.createDocument(resolver, parentUri, "video/mp4", displayName)
+            var docUri = DocumentsContract.createDocument(resolver, parentUri, "video/mp4", writeName)
                 ?: return PublishOutcome.Failure(PublishError.WRITE_FAILED)
             var copied = false
             try {
@@ -695,7 +714,21 @@ object StorageHelper {
                     }
                 }
             }
-            val realPath = resolveRealPath(treeUri, displayName)
+            var finalName = displayName
+            if (staged) {
+                val renamed = if (deleteTreeChild(context, treeUri, displayName)) {
+                    try {
+                        DocumentsContract.renameDocument(resolver, docUri, displayName)
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                // Yeniden adlandırılamazsa yeni çıktı geçici adıyla kalır; veri kaybolmaz.
+                if (renamed != null) docUri = renamed else finalName = writeName
+            }
+            val realPath = resolveRealPath(treeUri, finalName)
             if (realPath != null) {
                 try {
                     if (dateMs != null && dateMs > 0) File(realPath).setLastModified(dateMs)
@@ -721,9 +754,15 @@ object StorageHelper {
             val dir = legacyOutputDir()
             if (!dir.exists() && !dir.mkdirs()) return null
             val target = File(dir, displayName)
-            if (target.exists()) target.delete()
-            tempFile.inputStream().use { input ->
-                target.outputStream().use { out -> input.copyTo(out) }
+            val staged = File(dir, ".yeni_$displayName")
+            try {
+                tempFile.inputStream().use { input ->
+                    staged.outputStream().use { out -> input.copyTo(out) }
+                }
+                // Aynı klasörde renameTo eski çıktının yerine tek adımda geçer.
+                if (!staged.renameTo(target)) return null
+            } finally {
+                staged.delete()
             }
             if (dateMs != null && dateMs > 0) target.setLastModified(dateMs)
             MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf("video/mp4"), null)

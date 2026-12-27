@@ -17,7 +17,8 @@ data class ConversionSettings(
     val dateSource: String = DATE_SMART,
     val timezone: String = TZ_SYSTEM,
     val defaultRotate: Int = 0,
-    val enhanceAudio: Boolean = false,
+    /** Ses düzeltme seviyesi: [AudioRepair.LEVELS] (varsayılan kapalı). */
+    val audioLevel: String = AudioRepair.LEVEL_OFF,
     val copyMetadata: Boolean = true,
     val writeFileDateIfMissing: Boolean = true,
     val googlePhotosTzFix: Boolean = true,
@@ -112,6 +113,8 @@ object SettingsStore {
     private const val KEY_DATE_SOURCE = "dateSource"
     private const val KEY_TIMEZONE = "timezone"
     private const val KEY_ROTATE = "defaultRotate"
+    private const val KEY_AUDIO_LEVEL = "audioLevel"
+    /** Eski açık/kapalı anahtarı; yalnızca göç için okunur. */
     private const val KEY_ENHANCE_AUDIO = "enhanceAudio"
     private const val KEY_COPY_METADATA = "copyMetadata"
     private const val KEY_WRITE_FILE_DATE = "writeFileDateIfMissing"
@@ -163,7 +166,10 @@ object SettingsStore {
             dateSource = ConversionSettings.normalizeDateSource(p.getString(KEY_DATE_SOURCE, defaults.dateSource)),
             timezone = p.getString(KEY_TIMEZONE, defaults.timezone) ?: defaults.timezone,
             defaultRotate = normalizeRotate(p.getInt(KEY_ROTATE, defaults.defaultRotate)),
-            enhanceAudio = p.getBoolean(KEY_ENHANCE_AUDIO, defaults.enhanceAudio),
+            audioLevel = AudioRepair.normalizeLevel(
+                p.getString(KEY_AUDIO_LEVEL, null)
+                    ?: if (p.getBoolean(KEY_ENHANCE_AUDIO, false)) AudioRepair.LEVEL_LIGHT else defaults.audioLevel
+            ),
             copyMetadata = p.getBoolean(KEY_COPY_METADATA, defaults.copyMetadata),
             writeFileDateIfMissing = p.getBoolean(KEY_WRITE_FILE_DATE, defaults.writeFileDateIfMissing),
             googlePhotosTzFix = p.getBoolean(KEY_GPHOTOS_FIX, defaults.googlePhotosTzFix),
@@ -199,7 +205,7 @@ object SettingsStore {
             .putString(KEY_DATE_SOURCE, ConversionSettings.normalizeDateSource(settings.dateSource))
             .putString(KEY_TIMEZONE, settings.timezone)
             .putInt(KEY_ROTATE, normalizeRotate(settings.defaultRotate))
-            .putBoolean(KEY_ENHANCE_AUDIO, settings.enhanceAudio)
+            .putString(KEY_AUDIO_LEVEL, AudioRepair.normalizeLevel(settings.audioLevel))
             .putBoolean(KEY_COPY_METADATA, settings.copyMetadata)
             .putBoolean(KEY_WRITE_FILE_DATE, settings.writeFileDateIfMissing)
             .putBoolean(KEY_GPHOTOS_FIX, settings.googlePhotosTzFix)

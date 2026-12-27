@@ -2,6 +2,7 @@ package com.albus.minicameramp4fixer.ui
 
 import android.content.Context
 import android.text.format.Formatter
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.albus.minicameramp4fixer.R
 import com.albus.minicameramp4fixer.core.AppState
+import com.albus.minicameramp4fixer.core.AudioRepair
 import com.albus.minicameramp4fixer.core.MetadataHelper
 import com.albus.minicameramp4fixer.core.QueueItem
 
@@ -233,6 +235,20 @@ fun SettingValueRow(
             Icon(imageVector = MkIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@StringRes
+fun audioLevelNameRes(level: String): Int = when (level) {
+    AudioRepair.LEVEL_LIGHT -> R.string.audio_level_light
+    AudioRepair.LEVEL_STRONG -> R.string.audio_level_strong
+    else -> R.string.audio_level_off
+}
+
+@StringRes
+fun audioLevelDescRes(level: String): Int = when (level) {
+    AudioRepair.LEVEL_LIGHT -> R.string.audio_level_light_desc
+    AudioRepair.LEVEL_STRONG -> R.string.audio_level_strong_desc
+    else -> R.string.audio_level_off_desc
 }
 
 data class ChoiceOption(val value: String, val label: String)

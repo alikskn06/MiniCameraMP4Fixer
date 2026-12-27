@@ -129,10 +129,43 @@ _OFFSET_RE = re.compile(r"([+-])(\d{2}):?(\d{2})")
 # Saat dilimi yardımcıları
 # --------------------------------------------------------------------------- #
 
+class _SystemTimezone(dt.tzinfo):
+    """Windows'un yerel saat dilimi; ofset her tarih için ayrı hesaplanır.
+
+    Bugünün ofsetini sabitlemek, yaz/kış saati uygulanan ülkelerde diğer mevsimde
+    çekilmiş videoları 1 saat kaydırırdı.
+    """
+
+    @staticmethod
+    def _now_offset() -> dt.timedelta:
+        return dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
+
+    def utcoffset(self, value: Optional[dt.datetime]) -> dt.timedelta:
+        if value is None:
+            return self._now_offset()
+        try:
+            return value.replace(tzinfo=None).astimezone().utcoffset() or dt.timedelta(0)
+        except (OSError, OverflowError, ValueError):
+            return self._now_offset()
+
+    def dst(self, value: Optional[dt.datetime]) -> Optional[dt.timedelta]:
+        return None
+
+    def tzname(self, value: Optional[dt.datetime]) -> str:
+        return "system"
+
+    def fromutc(self, value: dt.datetime) -> dt.datetime:
+        utc = value.replace(tzinfo=dt.timezone.utc)
+        try:
+            return utc.astimezone().replace(tzinfo=self)
+        except (OSError, OverflowError, ValueError):
+            return (value + self._now_offset()).replace(tzinfo=self)
+
+
 def resolve_timezone(value: str) -> dt.tzinfo:
     """UI değerini ('system', 'UTC', '+03:00') tzinfo nesnesine çevirir."""
     if not value or value.lower() == "system":
-        return dt.datetime.now().astimezone().tzinfo or dt.timezone.utc
+        return _SystemTimezone()
     if value.upper() in ("UTC", "Z", "GMT"):
         return dt.timezone.utc
     m = _OFFSET_RE.fullmatch(value.strip())
@@ -140,14 +173,14 @@ def resolve_timezone(value: str) -> dt.tzinfo:
         sign = 1 if m.group(1) == "+" else -1
         minutes = sign * (int(m.group(2)) * 60 + int(m.group(3)))
         return dt.timezone(dt.timedelta(minutes=minutes))
-    return dt.datetime.now().astimezone().tzinfo or dt.timezone.utc
+    return _SystemTimezone()
 
 
 def format_offset(tz: dt.tzinfo, reference: Optional[dt.datetime] = None) -> str:
     """'+03:00' biçiminde ofset metni üretir."""
     ref = reference or dt.datetime.now()
     try:
-        off = ref.replace(tzinfo=dt.timezone.utc).astimezone(tz).utcoffset()
+        off = ref.replace(tzinfo=tz).utcoffset()
     except Exception:
         off = None
     if off is None:

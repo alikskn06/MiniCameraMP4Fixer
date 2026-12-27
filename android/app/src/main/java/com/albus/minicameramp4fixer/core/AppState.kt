@@ -24,6 +24,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 enum class ItemStatus { PENDING, RUNNING, DONE, SKIPPED, ERROR, CANCELLED }
 enum class LogLevel { INFO, WARN, ERROR }
@@ -70,8 +71,18 @@ data class QueueItem(
     val errorMessage: String? = null,
     val thumbnail: ImageBitmap? = null,
     val probed: Boolean = false,
-    val outputInfo: MediaInfo? = null
+    val outputInfo: MediaInfo? = null,
+    /** Son sonuç yalnızca hızlı teste ait; video henüz tam dönüştürülmedi. */
+    val isTestResult: Boolean = false,
+    /** Hızlı testten önce tam dönüştürülmüştü; test sonucu ne olursa olsun yeniden dönüştürülmez. */
+    val convertedBefore: Boolean = false
 ) {
+    val isFinished: Boolean
+        get() = convertedBefore ||
+            ((status == ItemStatus.DONE || status == ItemStatus.SKIPPED) && !isTestResult)
+
+    val needsConversion: Boolean get() = !isFinished && status != ItemStatus.RUNNING
+
     val shortVideoCodec: String get() = MetadataHelper.shortCodecName(videoCodec)
     val shortAudioCodec: String get() = MetadataHelper.shortCodecName(audioCodec)
     fun outputRef(): OutputRef? {
@@ -100,8 +111,10 @@ object AppState {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(Dispatchers.IO)
+    /** Kurtarma kayıtları sırayla yazılır; eski bir görüntü yenisinin üstüne geçmesin. */
+    private val persistScope = CoroutineScope(Dispatchers.IO.limitedParallelism(1))
     @Volatile private var appContext: Context? = null
-    private var nextId = 1L
+    private val nextId = AtomicLong(1L)
     private var nextLogId = 1L
 
     val queue = mutableStateListOf<QueueItem>()
@@ -269,9 +282,7 @@ object AppState {
     fun effectiveRotateFor(item: QueueItem, settings: ConversionSettings = settingsState): Int =
         SettingsStore.normalizeRotate(item.rotateOverride ?: settings.defaultRotate)
 
-    fun hasWork(): Boolean = queue.any {
-        it.status == ItemStatus.PENDING || it.status == ItemStatus.ERROR || it.status == ItemStatus.CANCELLED
-    }
+    fun hasWork(): Boolean = queue.any { it.needsConversion }
 
     fun addFromUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty() || isRunning) return
@@ -311,7 +322,7 @@ object AppState {
     private fun addFound(context: Context, found: List<FoundVideo>) {
         val items = found.map { f ->
             QueueItem(
-                id = nextId++,
+                id = nextId.getAndIncrement(),
                 uri = f.uri,
                 displayName = f.displayName,
                 sizeBytes = f.sizeBytes,
@@ -328,8 +339,11 @@ object AppState {
     /** Bekleyen kuyruğu (kalıcı izinli URI'ler) kurtarma için SharedPreferences'a yazar. */
     fun persistQueue(context: Context) {
         val ctx = context.applicationContext
-        val snapshot = queue.toList()
-        scope.launch { QueueRecovery.save(ctx, snapshot) }
+        // Kuyruk değişiklikleri de onMain ile sıraya girer; görüntü onlardan sonra alınır.
+        onMain {
+            val snapshot = queue.toList()
+            persistScope.launch { QueueRecovery.save(ctx, snapshot) }
+        }
     }
 
     private fun probeItem(context: Context, item: QueueItem) {
@@ -452,7 +466,8 @@ object AppState {
                     errorMessage = null,
                     verifyNote = null,
                     verified = false,
-                    sourceDeleted = false
+                    sourceDeleted = false,
+                    convertedBefore = false
                 )
                 count++
             }
@@ -497,19 +512,34 @@ object AppState {
         }
         val items = entries.map { e ->
             QueueItem(
-                id = nextId++,
+                id = nextId.getAndIncrement(),
                 uri = e.uri,
                 displayName = e.displayName,
-                sizeBytes = 0L,
-                lastModifiedMs = 0L,
+                sizeBytes = e.sizeBytes,
+                lastModifiedMs = e.lastModifiedMs,
+                fileDate = StorageHelper.localDateTimeFromMillis(e.lastModifiedMs),
                 rotateOverride = e.rotateOverride?.let { SettingsStore.normalizeRotate(it) }
             )
         }
         onMain { queue.addAll(items) }
         QueueRecovery.clear(ctx)
-        items.forEach { item -> scope.launch { probeItem(ctx, item) } }
+        items.forEach { item ->
+            scope.launch {
+                if (item.lastModifiedMs <= 0L) restoreFileDate(ctx, item)
+                probeItem(ctx, item)
+            }
+        }
         persistQueue(ctx)
         return items.size
+    }
+
+    /** Eski sürümün kayıtlarında dosya tarihi yoktu; kaynaktan yeniden okunur. */
+    private fun restoreFileDate(context: Context, item: QueueItem) {
+        val modified = StorageHelper.queryLastModified(context, item.uri)
+        if (modified <= 0L) return
+        updateItem(item.id) {
+            it.copy(lastModifiedMs = modified, fileDate = StorageHelper.localDateTimeFromMillis(modified))
+        }
     }
 
     fun clearRecoveredQueue(context: Context) {
@@ -559,16 +589,14 @@ object AppState {
         val runner = FfmpegRunnerProvider.get(ctx)
         engineAvailable = runner.isAvailable()
         if (!engineAvailable) return false
-        val indices = queue.indices.filter {
-            val st = queue[it].status
-            st == ItemStatus.PENDING || st == ItemStatus.ERROR || st == ItemStatus.CANCELLED
-        }
+        val indices = queue.indices.filter { queue[it].needsConversion }
         if (indices.isEmpty()) return false
         indices.forEach { i ->
             val item = queue[i]
             queue[i] = item.copy(
                 status = ItemStatus.PENDING, progress = 0f, speedText = "", etaText = "",
-                errorMessage = null, verifyNote = null, verified = false, sourceDeleted = false
+                errorMessage = null, verifyNote = null, verified = false, sourceDeleted = false,
+                isTestResult = false
             )
         }
         quickTestItemId = null
@@ -636,7 +664,9 @@ object AppState {
             errorMessage = null,
             verifyNote = null,
             verified = false,
-            sourceDeleted = false
+            sourceDeleted = false,
+            isTestResult = true,
+            convertedBefore = queue[idx].isFinished
         )
         quickTestItemId = itemId
         quickTestSeconds = seconds.coerceIn(1, 60)

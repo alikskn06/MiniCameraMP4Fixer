@@ -18,9 +18,11 @@ from typing import Dict, List, Optional, Tuple
 
 import customtkinter as ctk
 
-from core import media_engine, metadata as md
+from core import media_engine, metadata as md, settings_store
 from core.media_engine import (
     ALL_VIDEO_EXTENSIONS,
+    AUDIO_LEVEL_CHOICES,
+    AUDIO_LEVEL_DESCRIPTIONS,
     CPU_ONLY_MODES,
     DEFAULT_VIDEO_EXTENSIONS,
     EXTRA_VIDEO_EXTENSIONS,
@@ -60,10 +62,11 @@ from .components import (
     human_elapsed,
     show_notice,
 )
+from .audio_preview import AudioPreview
 from .inspector import InspectorWindow
 
 APP_TITLE = "Mini Kamera MP4 Dönüştürücü"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 PARALLEL_OPTIONS: Tuple[Tuple[str, int], ...] = (
     ("1 (Güvenli)", 1),
@@ -126,9 +129,11 @@ class App:
         # bile bu değer korunur ve GPU destekli moda dönünce geri yüklenir).
         self._gpu_user_pref = True
         self._gpu_detect_text = "Algılanan: algılanıyor…"
+        self.audio_preview = AudioPreview(self.events)
 
         self._configure_root()
         self._build_ui()
+        self._restore_settings()
         self._enable_dnd()
         self._refresh_tools(report_missing=True)
         self._detect_gpu_async()
@@ -231,6 +236,7 @@ class App:
             badge = ToolBadge(right, key, label, command=self._open_tools_dialog)
             badge.pack(side="left", padx=(0, 8))
             self.tool_badges[key] = badge
+            theme.add_hook(badge.refresh_theme)
 
         self.theme_btn = ctk.CTkButton(right, text="☀ Açık Tema", width=120, height=30,
                                        corner_radius=15, font=font(12, "bold"),
@@ -379,6 +385,8 @@ class App:
         self.mode_warn.pack(fill="x", padx=14, pady=(4, 12))
         theme.register(self.mode_warn, text_color="warn")
 
+        self._build_audio_card()
+
         # ---- GPU hızlandırma ---- #
         card = self._panel_card(self.settings_panel, "GPU Hızlandırma")
         self.var_use_gpu = tk.BooleanVar(value=True)
@@ -425,7 +433,8 @@ class App:
         card = self._panel_card(self.settings_panel, "Saat Dilimi")
         self.tz_menu = ctk.CTkOptionMenu(
             card, values=[label for label, _value in md.TIMEZONE_CHOICES],
-            height=34, corner_radius=10, font=font(12), dynamic_resizing=False)
+            height=34, corner_radius=10, font=font(12), dynamic_resizing=False,
+            command=self._on_date_source_change)
         self.tz_menu.set(md.TIMEZONE_CHOICES[0][0])
         self.tz_menu.pack(fill="x", padx=14, pady=(0, 6))
         theme.register(self.tz_menu, **self._option_roles())
@@ -492,7 +501,6 @@ class App:
         self.var_keep_file_times = tk.BooleanVar(value=True)
         self.var_verify = tk.BooleanVar(value=True)
         self.var_skip_existing = tk.BooleanVar(value=True)
-        self.var_enhance_audio = tk.BooleanVar(value=False)
         switch_defs = (
             (self.var_transfer_exif,
              "Tüm EXIF / Konum / Tarih / Kamera verilerini aktar (ExifTool)"),
@@ -501,13 +509,13 @@ class App:
             (self.var_keep_file_times, "Windows dosya oluşturma/değiştirme tarihlerini koru"),
             (self.var_verify, "Dönüşüm sonrası FFprobe & EXIF doğrulaması yap"),
             (self.var_skip_existing, "Çıktı MP4 zaten varsa atla"),
-            (self.var_enhance_audio,
-             "Hafif ses iyileştirme (dip gürültüsü azalt + sesi dengele)"),
         )
         for var, text in switch_defs:
             switch = ctk.CTkSwitch(card, text=text, variable=var, font=font(11),
                                    onvalue=True, offvalue=False,
                                    switch_width=36, switch_height=18)
+            if var is self.var_use_file_time:
+                switch.configure(command=self._on_date_source_change)
             switch.pack(fill="x", padx=14, pady=5)
             theme.register(switch, fg_color="border", progress_color="accent",
                            button_color="text", text_color="text_muted")
@@ -537,6 +545,44 @@ class App:
             font=font(10), justify="left", anchor="w", wraplength=328)
         queue_note.pack(fill="x", padx=14, pady=(0, 12))
         theme.register(queue_note, text_color="text_dim")
+
+    def _build_audio_card(self) -> None:
+        """Ses düzeltme seviyesi + önce/sonra dinleme düğmeleri."""
+        theme = self.theme
+        card = self._panel_card(self.settings_panel, "Ses Düzeltme (İsteğe Bağlı)")
+        self.audio_menu = ctk.CTkOptionMenu(
+            card, values=[label for label, _value in AUDIO_LEVEL_CHOICES],
+            height=34, corner_radius=10, font=font(12), dynamic_resizing=False,
+            command=self._on_audio_level_change)
+        self.audio_menu.set(AUDIO_LEVEL_CHOICES[0][0])
+        self.audio_menu.pack(fill="x", padx=14, pady=(0, 6))
+        theme.register(self.audio_menu, **self._option_roles())
+        self.audio_desc = ctk.CTkLabel(card, text="", font=font(11), justify="left",
+                                       anchor="w", wraplength=348)
+        self.audio_desc.pack(fill="x", padx=14)
+        theme.register(self.audio_desc, text_color="text_muted")
+
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=(8, 4))
+        self._preview_buttons: List[ctk.CTkButton] = []
+        for text, fixed, tone_name, width in (("▶ Orijinal", False, "neutral", 108),
+                                              ("▶ Düzeltilmiş", True, "accent", 126)):
+            button = ctk.CTkButton(row, text=text, width=width, height=30, corner_radius=9,
+                                   font=font(11, "bold"),
+                                   command=lambda f=fixed: self._on_audio_preview(f))
+            button.pack(side="left", padx=(0, 6))
+            theme.register(button, **_button_roles(tone_name))
+            self._preview_buttons.append(button)
+        stop = ctk.CTkButton(row, text="■", width=36, height=30, corner_radius=9,
+                             font=font(11, "bold"), command=self._on_audio_preview_stop)
+        stop.pack(side="left")
+        theme.register(stop, **_button_roles("neutral"))
+        self.audio_preview_label = ctk.CTkLabel(
+            card, text="Kuyruktaki ilk videodan 10 saniyelik örnek dinletir.",
+            font=font(10), justify="left", anchor="w", wraplength=348)
+        self.audio_preview_label.pack(fill="x", padx=14, pady=(0, 12))
+        theme.register(self.audio_preview_label, text_color="text_dim")
+        self._on_audio_level_change()
 
     # ------------------------- ilerleme + kontrol ------------------------- #
 
@@ -858,7 +904,7 @@ class App:
                        on_inspect=self._open_inspector,
                        on_remove=self._remove_job,
                        on_reveal=self._reveal_job)
-        card.grid(row=len(self.cards) + 1, column=0, sticky="ew", padx=8, pady=5)
+        card.grid(row=job.id, column=0, sticky="ew", padx=8, pady=5)
         card.set_locked(self.manager.is_running)
         self.cards[job.id] = card
         return True
@@ -1120,29 +1166,26 @@ class App:
             except Exception:
                 encoder, label = "libx264", "CPU (x264)"
 
-            def apply() -> None:
-                self._hw_encoder = encoder
-                self._hw_label = label
-                text = (f"Algılanan: {label}" if encoder != "libx264"
-                        else "GPU bulunamadı — CPU (x264)")
-                self._gpu_detect_text = text
-                self._sync_gpu_control_state()
-                self._log(f"GPU algılama: {text}", "info")
-
-            try:
-                self.root.after(0, apply)
-            except Exception:
-                pass
+            # Tk'ye yalnızca ana iş parçacığı dokunur: sonuç olay kuyruğuyla iletilir
+            self.events.put({"kind": "gpu_detected", "encoder": encoder, "label": label})
 
         threading.Thread(target=worker, name="mkfix-gpu-detect", daemon=True).start()
 
+    def _handle_gpu_detected(self, encoder: str, label: str) -> None:
+        self._hw_encoder = encoder
+        self._hw_label = label
+        text = (f"Algılanan: {label}" if encoder != "libx264"
+                else "GPU bulunamadı — CPU (x264)")
+        self._gpu_detect_text = text
+        self._sync_gpu_control_state()
+        self._log(f"GPU algılama: {text}", "info")
+
     def _on_date_source_change(self, _value=None) -> None:
-        """Tarih kaynağı değişince mevcut kuyruk kartlarının rozetlerini günceller."""
+        """Tarih kaynağı, saat dilimi veya dosya tarihi anahtarı değişince mevcut kuyruk kartlarının rozetlerini günceller."""
         self._refresh_queue_dates()
 
     def _update_job_date_hint(self, job: Job, tz, date_source: str,
-                              use_file_time_setting: bool) -> None:
-        use_file_time = True if date_source in ("smart", "file") else use_file_time_setting
+                              use_file_time: bool) -> None:
         try:
             candidate = md.pick_date(
                 job.source_meta or {}, job.source_path, tz,
@@ -1194,7 +1237,7 @@ class App:
             skip_existing=bool(self.var_skip_existing.get()),
             use_gpu=use_gpu,
             rotate=self._rotate_value(),
-            enhance_audio=bool(self.var_enhance_audio.get()),
+            audio_level=self._audio_level_value(),
             after_queue=self._queue_action_value(),
             ffmpeg_path=self.tools.ffmpeg_path or "ffmpeg",
             ffprobe_path=self.tools.ffprobe_path or "ffprobe",
@@ -1223,14 +1266,15 @@ class App:
             return
 
         self._stop_requested = False
+        self._on_audio_preview_stop()
+        self._save_settings()
         settings = self._collect_settings()
         self._log("─" * 64)
         self._log(f"Dönüştürme başlatıldı · mod: {MODES[settings.mode]['label']} · "
                   f"paralel: {settings.parallel} · saat dilimi: {self.tz_menu.get()}")
         self._log(
             f"GPU hızlandırma: {'açık (' + self._hw_label + ')' if settings.use_gpu else 'kapalı (CPU)'}"
-            f" · döndürme: {settings.rotate}° · ses iyileştirme: "
-            f"{'açık' if settings.enhance_audio else 'kapalı'}"
+            f" · döndürme: {settings.rotate}° · ses düzeltme: {self.audio_menu.get()}"
         )
         if not settings.exiftool_path:
             self._log("ExifTool bulunamadı — EXIF / GPS / tarih aktarımı atlanacak.", "warn")
@@ -1273,7 +1317,9 @@ class App:
                 button.configure(state=state)
             except Exception:
                 pass
-        for widget in (self.mode_menu, self.tz_menu, self.parallel_menu,
+        for button in self._preview_buttons:
+            button.configure(state=state)
+        for widget in (self.mode_menu, self.audio_menu, self.tz_menu, self.parallel_menu,
                        self.date_source_menu, self.rotate_menu, self.queue_action_menu):
             try:
                 widget.configure(state=state)
@@ -1322,6 +1368,10 @@ class App:
         elif kind == "finished":
             summary = event.get("summary")
             self._handle_finished(summary if isinstance(summary, dict) else {})
+        elif kind == "gpu_detected":
+            self._handle_gpu_detected(str(event.get("encoder")), str(event.get("label")))
+        elif kind == "audio_preview":
+            self.audio_preview_label.configure(text=str(event.get("message") or ""))
 
     def _find_active_job(self) -> Optional[Job]:
         fallback: Optional[Job] = None
@@ -1368,9 +1418,12 @@ class App:
         self._set_running(False)
         self.active_label.configure(text="Aktif dosya: —")
         self.active_detail.configure(text="")
-        self.active_bar.set(1.0 if not int(summary.get("errors", 0) or 0) else 0.0)
-        self.total_bar.set(1.0)
-        self.total_label.configure(text="Toplam: %100")
+        total = int(summary.get("total", 0) or 0)
+        completed = int(summary.get("done", 0) or 0) + int(summary.get("skipped", 0) or 0)
+        ratio = completed / total if total else 0.0
+        self.active_bar.set(1.0 if total and completed == total else 0.0)
+        self.total_bar.set(ratio)
+        self.total_label.configure(text=f"Toplam: %{int(ratio * 100)}")
 
         done = int(summary.get("done", 0) or 0)
         skipped = int(summary.get("skipped", 0) or 0)
@@ -1590,6 +1643,7 @@ class App:
         lines += [
             "",
             f"Dönüştürme modu: {self.mode_menu.get()}",
+            f"Ses düzeltme: {self.audio_menu.get()}",
             f"Saat dilimi: {self.tz_menu.get()}",
             f"Çıktı klasörü: {self._custom_output_dir or 'Varsayılan (MP4_Duzeltildi)'}",
             "",
@@ -1642,15 +1696,128 @@ class App:
         self._force_close()
 
     def _force_close(self) -> None:
+        if self._closing:
+            return
         self._closing = True
+        self._save_settings()
+        self.audio_preview.close()
         try:
             self.manager.stop()
         except Exception:
             pass
+        # İşçiler FFmpeg'i kapatıp yarım .tmp.mp4 dosyalarını silsin; pencere bu
+        # sırada gizlenir, en fazla 10 sn beklenir.
+        if self.manager.is_running:
+            try:
+                self.root.withdraw()
+                self.root.update_idletasks()
+            except Exception:
+                pass
+            self.manager.wait_stopped(10.0)
         try:
             self.root.destroy()
         except Exception:
             pass
+
+    # ------------------------- ses düzeltme ------------------------- #
+
+    def _audio_level_value(self) -> str:
+        label = self.audio_menu.get()
+        for name, value in AUDIO_LEVEL_CHOICES:
+            if name == label:
+                return value
+        return "off"
+
+    def _on_audio_level_change(self, _value=None) -> None:
+        self.audio_desc.configure(text=AUDIO_LEVEL_DESCRIPTIONS[self._audio_level_value()])
+
+    def _on_audio_preview(self, fixed: bool) -> None:
+        """İlk videonun sesinden 10 sn'lik örneği orijinal / düzeltilmiş çalar."""
+        if self.manager.is_running:
+            return
+        if not self.jobs:
+            self.audio_preview_label.configure(text="Dinlemek için önce kuyruğa video ekleyin.")
+            return
+        level = self._audio_level_value() if fixed else "off"
+        if fixed and level == "off":
+            self.audio_preview_label.configure(
+                text="Düzeltilmiş sesi dinlemek için Hafif veya Güçlü seçin.")
+            return
+        self.audio_preview.play(self.jobs[0].source_path, level,
+                                self.tools.ffmpeg_path or "ffmpeg",
+                                self.tools.ffprobe_path or "ffprobe")
+
+    def _on_audio_preview_stop(self) -> None:
+        self.audio_preview.stop()
+
+    # ------------------------- ayarların saklanması ------------------------- #
+
+    def _saved_menus(self) -> Dict[str, Tuple[ctk.CTkOptionMenu, List[Tuple[str, object]]]]:
+        # "Kuyruk bitince" bilerek saklanmaz: unutulan bir "Bilgisayarı kapat"
+        # seçimi sonraki açılışta sürpriz olmasın.
+        return {
+            "mode": (self.mode_menu, [(str(MODES[k]["label"]), k) for k in MODE_ORDER]),
+            "audio_level": (self.audio_menu, list(AUDIO_LEVEL_CHOICES)),
+            "timezone": (self.tz_menu, list(md.TIMEZONE_CHOICES)),
+            "date_source": (self.date_source_menu, list(md.DATE_SOURCE_CHOICES)),
+            "rotate": (self.rotate_menu, list(ROTATE_OPTIONS)),
+            "parallel": (self.parallel_menu, list(PARALLEL_OPTIONS)),
+        }
+
+    def _saved_switches(self) -> Dict[str, tk.BooleanVar]:
+        return {
+            "transfer_exif": self.var_transfer_exif,
+            "use_file_time": self.var_use_file_time,
+            "fix_google_tz": self.var_fix_google_tz,
+            "keep_file_times": self.var_keep_file_times,
+            "verify_output": self.var_verify,
+            "skip_existing": self.var_skip_existing,
+            "subfolders": self.var_subfolders,
+            "extra_extensions": self.var_extra_exts,
+        }
+
+    def _save_settings(self) -> None:
+        values: Dict[str, object] = {
+            "use_gpu": bool(self._gpu_user_pref),
+            "output_dir": self._custom_output_dir,
+            "theme": str(ctk.get_appearance_mode()).lower(),
+        }
+        for key, (menu, options) in self._saved_menus().items():
+            values[key] = next((v for label, v in options if label == menu.get()), None)
+        for key, var in self._saved_switches().items():
+            values[key] = bool(var.get())
+        settings_store.save_settings(values)
+
+    def _restore_settings(self) -> None:
+        """Son kullanılan ayarları yükler; tanınmayan değerler yok sayılır."""
+        saved = settings_store.load_settings()
+        if not saved:
+            return
+        for key, (menu, options) in self._saved_menus().items():
+            for label, value in options:
+                if key in saved and saved[key] == value:
+                    menu.set(label)
+        for key, var in self._saved_switches().items():
+            if isinstance(saved.get(key), bool):
+                var.set(saved[key])
+        if isinstance(saved.get("use_gpu"), bool):
+            self._gpu_user_pref = saved["use_gpu"]
+        output_dir = saved.get("output_dir")
+        if isinstance(output_dir, str) and output_dir:
+            if os.path.isdir(output_dir):
+                self._custom_output_dir = output_dir
+            else:
+                self._log(f"Kayıtlı çıktı klasörü bulunamadı, varsayılan kullanılıyor: "
+                          f"{output_dir}", "warn")
+        if saved.get("theme") == "light":
+            ctk.set_appearance_mode("Light")
+            self.theme.apply()
+            self._configure_log_tags()
+            self._update_theme_button()
+        self._refresh_mode_text()
+        self._sync_gpu_control_state()
+        self._refresh_output_label()
+        self._on_audio_level_change()
 
 
 def _short_path(path: str, limit: int = 58) -> str:

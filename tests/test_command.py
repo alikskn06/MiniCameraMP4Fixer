@@ -10,18 +10,29 @@ import datetime as dt
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import metadata as md  # noqa: E402
+from core import media_engine, metadata as md, settings_store  # noqa: E402
 from core.file_times import FileTimes, read_times, write_times  # noqa: E402
 from core.media_engine import (  # noqa: E402
     MODE_ORDER,
     MediaInfo,
+    NoiseProfile,
+    build_audio_filter,
     build_ffmpeg_command,
     is_video_copy_mode,
+    noise_profile_from_levels,
+    scan_folder,
+    verify_output,
 )
-from core.worker import Job, JobSettings, compute_output_path  # noqa: E402
+from core.worker import (  # noqa: E402
+    Job,
+    JobSettings,
+    assign_output_paths,
+    compute_output_path,
+)
 
 PASSED = 0
 FAILED = []
@@ -366,6 +377,161 @@ def test_file_times() -> None:
             pass
 
 
+def test_audio_levels() -> None:
+    print("\n11) Ses düzeltme seviyeleri")
+    info = h264_aac_info()
+    tail = "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=async=1:first_pts=0"
+    cmd = build_ffmpeg_command(info, "smart", "x.mp4")
+    check(flag_values(cmd, "-c:a") == ["copy"] and "-af" not in cmd,
+          "varsayılan kapalı: AAC ses kopyalanıyor")
+
+    noise = NoiseProfile(floor_db=-40.0, loud_db=-20.0)
+    cmd = build_ffmpeg_command(info, "smart", "x.mp4", audio_level="light", noise=noise)
+    check(flag_values(cmd, "-c:v") == ["copy"] and flag_values(cmd, "-c:a") == ["aac"],
+          "hafif: video kopyalanırken ses yeniden kodlanıyor")
+    check(flag_values(cmd, "-af") == [
+        "highpass=f=80,afftdn=nr=12:nf=-35.0:rf=-47.0,asetpts=PTS-0.025/TB," + tail],
+        "hafif zincir doğru")
+    check(flag_values(cmd, "-ar") == ["48000"], "loudnorm sonrası örnekleme sabitleniyor")
+    check(build_audio_filter("strong", noise) == (
+        "adeclick,highpass=f=100,highpass=f=100,afftdn=nr=30:nf=-32.0:rf=-62.0,"
+        "asetpts=PTS-0.025/TB,equalizer=f=2800:t=q:w=0.9:g=3," + tail), "güçlü zincir doğru")
+    check("nf=-40:tn=1" in build_audio_filter("strong"),
+          "ölçüm yoksa gürültü izleme kullanılıyor")
+    check("nf=-29.0" in build_audio_filter("strong", NoiseProfile(-30.0, -29.0)),
+          "sürekli sesli kayıtta gürültü tabanı fazla yükseltilmiyor")
+    check("nf=-20.0" in build_audio_filter("strong", NoiseProfile(-10.0, -2.0))
+          and "nf=-80.0" in build_audio_filter("light", NoiseProfile(-84.9, -84.9)),
+          "gürültü tabanı afftdn sınırlarında kalıyor")
+    cmd = build_ffmpeg_command(info, "container", "x.mp4", audio_level="strong")
+    check(flag_values(cmd, "-c:a") == ["copy"], "remux modunda ses düzeltme uygulanmıyor")
+    silent = mjpeg_pcm_info(has_audio=False)
+    cmd = build_ffmpeg_command(silent, "smart", "x.mp4", audio_level="strong")
+    check("-an" in cmd and "-af" not in cmd, "sessiz videoda ses filtresi yok")
+
+    profile = noise_profile_from_levels([-120.0] * 50 + [-50.0] * 20 + [-20.0] * 20)
+    check(profile == NoiseProfile(-50.0, -20.0), "dijital sessizlik ölçüme katılmıyor")
+    check(noise_profile_from_levels([-120.0] * 50) is None, "tam sessiz kayıtta profil yok")
+
+
+def test_metadata_privacy() -> None:
+    print("\n12) Metadata aktarımı kapalı / tarih argümanları")
+    info = mjpeg_pcm_info(tags={"artist": "Ali", "location": "+41.0+029.0/"})
+    cmd = build_ffmpeg_command(info, "smart", "x.mp4", copy_metadata=False,
+                               google_photos_tz_fix=False,
+                               resolved_date=dt.datetime(2024, 1, 2, 3, 4, 5),
+                               tz_offset="+03:00")
+    check(flag_values(cmd, "-map_metadata") == ["-1"] and "-map_metadata:s:v" not in cmd,
+          "aktarım kapalıyken kaynak etiketleri kopyalanmıyor")
+    joined = " ".join(cmd)
+    check("location=" not in joined and "artist=" not in joined, "konum ve sanatçı yazılmıyor")
+    check("creation_time=2024-01-02T00:04:05.000000Z" in joined, "tarih yine de UTC yazılıyor")
+    check(flag_values(cmd, "-movflags") == ["+faststart"], "TZ düzeltmesi kapalı → klasik atomlar")
+
+    cmd = build_ffmpeg_command(info, "smart", "x.mp4", write_date_tag=False,
+                               resolved_date=dt.datetime(2024, 1, 2, 3, 4, 5))
+    check("date=" in flag_values(cmd, "-metadata"),
+          "ExifTool varken saatsiz 'date' etiketi yazılmıyor")
+
+    system = md.resolve_timezone("system")
+    for month in (1, 7):
+        naive = dt.datetime(2024, month, 15, 12, 0)
+        check(naive.replace(tzinfo=system).utcoffset() == naive.astimezone().utcoffset(),
+              f"sistem saat dilimi ofseti tarihe göre hesaplanıyor (ay {month})")
+        aware = naive.astimezone(dt.timezone.utc)
+        check(aware.astimezone(system).replace(tzinfo=None) == naive,
+              f"UTC → sistem saati dönüşümü doğru (ay {month})")
+
+
+def test_unique_outputs_and_scan() -> None:
+    print("\n13) Benzersiz çıktı adları ve klasör tarama")
+    base = os.path.abspath("C:/Kamera")
+    jobs = [Job(id=i, source_path=os.path.join(base, name), base_dir=base)
+            for i, name in enumerate(("a.avi", "a.mov", "a.MOV.avi", "b.avi"), 1)]
+    other = os.path.abspath("C:/Baska")
+    jobs.append(Job(id=9, source_path=os.path.join(other, "a.avi"), base_dir=other))
+    jobs.append(Job(id=10, source_path=os.path.join(other, "alt", "a.avi"),
+                    base_dir=os.path.join(other, "alt")))
+    assign_output_paths(jobs, JobSettings(output_dir=os.path.abspath("C:/Cikti")))
+    names = [os.path.basename(job.output_path) for job in jobs]
+    check(names == ["a.mp4", "a_mov.mp4", "a.MOV.mp4", "b.mp4", "a_avi.mp4", "a_avi_2.mp4"],
+          f"aynı adlı kaynaklar ayrı çıktı alıyor ({', '.join(names)})")
+    same_dir = [Job(id=1, source_path=os.path.join(base, "k.avi"), base_dir=base),
+                Job(id=2, source_path=os.path.join(base, "k.mp4"), base_dir=base)]
+    assign_output_paths(same_dir, JobSettings(output_dir=base))
+    outputs = {job.output_path for job in same_dir}
+    check(len(outputs) == 2 and same_dir[1].source_path not in outputs,
+          "kuyruktaki kaynak MP4 başka bir işin çıktısıyla ezilmiyor")
+
+    with tempfile.TemporaryDirectory() as folder:
+        for rel in ("x.avi", "yarim.tmp.mp4", "MP4_Duzeltildi/x.mp4", "alt/y.mp4"):
+            path = os.path.join(folder, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "wb").close()
+        found = [os.path.relpath(p, folder).replace("\\", "/")
+                 for p in scan_folder(folder, extensions=(".avi", ".mp4"))]
+        check(found == ["x.avi", "alt/y.mp4"], "kendi çıktıları ve geçici dosyalar taranmıyor")
+        check(scan_folder(os.path.join(folder, "MP4_Duzeltildi"), extensions=(".mp4",)) != [],
+              "çıktı klasörü açıkça seçilirse taranıyor")
+
+
+def test_verify_rotation() -> None:
+    print("\n14) Döndürülmüş çıktının doğrulanması")
+    source = mjpeg_pcm_info(width=641, height=480, duration=0.0)
+    original = media_engine.analyze_media
+    fd, path = tempfile.mkstemp(suffix=".mp4")
+    os.write(fd, b"x")
+    os.close(fd)
+    try:
+        def result(width, height, src=source, **kwargs):
+            media_engine.analyze_media = lambda *_a, **_k: h264_aac_info(
+                width=width, height=height)
+            return verify_output(path, src, **kwargs).ok
+        check(result(480, 642, rotate=90), "90°: genişlik/yükseklik yer değiştiriyor")
+        check(not result(642, 480, rotate=90), "90° uygulanmamışsa hata veriyor")
+        check(result(642, 480, rotate=180), "180°: boyut aynı")
+        tagged = mjpeg_pcm_info(width=640, height=480, duration=0.0, rotation=-90)
+        check(result(480, 640, tagged), "kaynak dönüş etiketi yeniden kodlamada uygulanıyor")
+        check(result(640, 480, tagged, was_copy=True), "kopyada boyut değişmiyor")
+        check(result(640, 480, tagged, rotate=270), "etiket + 270° → özgün yönelim")
+    finally:
+        media_engine.analyze_media = original
+        os.remove(path)
+
+
+def test_settings_store() -> None:
+    print("\n15) Ayarların saklanması")
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "alt", "settings.json")
+        check(settings_store.load_settings(path) == {}, "dosya yokken boş")
+        check(settings_store.save_settings({"audio_level": "strong", "ad": "ığş"}, path)
+              and settings_store.load_settings(path) == {"audio_level": "strong", "ad": "ığş"},
+              "yazılan ayarlar aynen okunuyor")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("{bozuk")
+        check(settings_store.load_settings(path) == {}, "bozuk dosya yok sayılıyor")
+
+
+def test_noise_scan_process() -> None:
+    print("\n16) Gürültü ölçümü süreci")
+    original = media_engine.popen_hidden
+
+    def fake(code: str):
+        media_engine.popen_hidden = lambda _cmd: original([sys.executable, "-c", code])
+
+    try:
+        fake("for i in range(20): print(f'lavfi.astats.Overall.RMS_level={-60 + i}.0')")
+        noise = media_engine.measure_noise("x.avi")
+        check(noise == NoiseProfile(-58.0, -42.0), "ölçüm çıktısı okunuyor")
+        fake("import time; time.sleep(30)")
+        started = time.time()
+        noise = media_engine.measure_noise("x.avi", on_start=lambda proc: proc.terminate())
+        check(noise is None and time.time() - started < 10, "ölçüm yarıda kesilebiliyor")
+        check(media_engine.measure_noise("x.avi", timeout=0.5) is None, "zaman aşımı ölçümsüz sürüyor")
+    finally:
+        media_engine.popen_hidden = original
+
+
 def main() -> int:
     print("=" * 70)
     print("Mini Kamera MP4 Dönüştürücü — otomatik testler")
@@ -377,6 +543,12 @@ def main() -> int:
     test_metadata_helpers()
     test_output_paths()
     test_file_times()
+    test_audio_levels()
+    test_metadata_privacy()
+    test_unique_outputs_and_scan()
+    test_verify_rotation()
+    test_settings_store()
+    test_noise_scan_process()
 
     print("\n" + "=" * 70)
     if FAILED:

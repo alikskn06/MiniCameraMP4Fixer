@@ -37,6 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.albus.minicameramp4fixer.R
 import com.albus.minicameramp4fixer.core.AppState
+import com.albus.minicameramp4fixer.core.AudioRepair
 import com.albus.minicameramp4fixer.core.ConversionSettings
 import com.albus.minicameramp4fixer.core.LocaleHelper
 import com.albus.minicameramp4fixer.core.MediaEngine
@@ -102,14 +103,11 @@ fun SettingsScreen(activity: Activity, onShowModeSheet: () -> Unit, onPickOutput
                 value = "${settings.defaultRotate}°",
                 onClick = { if (!locked) dialog = "rotate" }
             )
-            SettingSwitchRow(
-                title = stringResource(R.string.setting_enhance_audio),
-                description = stringResource(R.string.setting_enhance_audio_desc),
-                checked = settings.enhanceAudio,
-                enabled = !locked,
-                onCheckedChange = { checked ->
-                    AppState.updateSettings(context) { it.copy(enhanceAudio = checked) }
-                }
+            SettingValueRow(
+                title = stringResource(R.string.setting_audio_level),
+                description = stringResource(audioLevelDescRes(settings.audioLevel)),
+                value = stringResource(audioLevelNameRes(settings.audioLevel)),
+                onClick = { if (!locked) dialog = "audioLevel" }
             )
         }
 
@@ -416,6 +414,16 @@ fun SettingsScreen(activity: Activity, onShowModeSheet: () -> Unit, onPickOutput
             selectedValue = settings.defaultRotate.toString(),
             onSelect = { value ->
                 AppState.updateSettings(context) { it.copy(defaultRotate = value.toInt()) }
+                dialog = null
+            },
+            onDismiss = { dialog = null }
+        )
+        "audioLevel" -> ChoiceDialog(
+            title = stringResource(R.string.setting_audio_level),
+            options = AudioRepair.LEVELS.map { ChoiceOption(it, stringResource(audioLevelNameRes(it))) },
+            selectedValue = settings.audioLevel,
+            onSelect = { value ->
+                AppState.updateSettings(context) { it.copy(audioLevel = value) }
                 dialog = null
             },
             onDismiss = { dialog = null }

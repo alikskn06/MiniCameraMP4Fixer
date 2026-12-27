@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.albus.minicameramp4fixer.R
 import com.albus.minicameramp4fixer.core.AppState
+import com.albus.minicameramp4fixer.core.AudioRepair
 import com.albus.minicameramp4fixer.core.ConversionSettings
 import com.albus.minicameramp4fixer.core.ItemStatus
 import com.albus.minicameramp4fixer.core.MediaEngine
@@ -373,20 +374,26 @@ private fun QuickSettingsCard(
                     enabled = !cpuOnly && !isRunning
                 )
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.setting_enhance_audio),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(
-                    checked = settings.enhanceAudio,
-                    onCheckedChange = { checked ->
-                        AppState.updateSettings(context) { it.copy(enhanceAudio = checked) }
-                    },
-                    enabled = !isRunning
-                )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.setting_audio_level),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AudioRepair.LEVELS.forEach { level ->
+                    QuickChoiceChip(
+                        label = stringResource(audioLevelNameRes(level)),
+                        selected = settings.audioLevel == level,
+                        enabled = !isRunning,
+                        modifier = Modifier.weight(1f),
+                        onClick = { AppState.updateSettings(context) { it.copy(audioLevel = level) } }
+                    )
+                }
             }
         }
     }
@@ -619,7 +626,7 @@ private fun QueueItemCard(item: QueueItem, isRunning: Boolean, onInspect: () -> 
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(5.dp))
-                    StatusBadge(item.status)
+                    StatusBadge(item.status, item.isTestResult)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -715,7 +722,7 @@ private fun QueueItemCard(item: QueueItem, isRunning: Boolean, onInspect: () -> 
 }
 
 @Composable
-private fun StatusBadge(status: ItemStatus) {
+private fun StatusBadge(status: ItemStatus, isTestResult: Boolean) {
     val res: Int
     val tone: BadgeTone
     when (status) {
@@ -728,8 +735,8 @@ private fun StatusBadge(status: ItemStatus) {
             tone = BadgeTone.PRIMARY
         }
         ItemStatus.DONE -> {
-            res = R.string.status_done
-            tone = BadgeTone.SUCCESS
+            res = if (isTestResult) R.string.status_test_done else R.string.status_done
+            tone = if (isTestResult) BadgeTone.PRIMARY else BadgeTone.SUCCESS
         }
         ItemStatus.SKIPPED -> {
             res = R.string.status_skipped
@@ -752,7 +759,7 @@ private fun BottomControlBar(onStart: () -> Unit, onStop: () -> Unit) {
     val queue = AppState.queue
     val isRunning = AppState.isRunning
     val total = queue.size
-    val doneCount = queue.count { it.status == ItemStatus.DONE || it.status == ItemStatus.SKIPPED }
+    val doneCount = queue.count { it.isFinished }
     val progress = if (isRunning) {
         AppState.totalProgress
     } else if (total > 0) {

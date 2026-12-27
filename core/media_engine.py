@@ -20,7 +20,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 # --------------------------------------------------------------------------- #
 # Sabitler
@@ -35,11 +35,30 @@ EXTRA_VIDEO_EXTENSIONS: Tuple[str, ...] = (
 
 ALL_VIDEO_EXTENSIONS: Tuple[str, ...] = DEFAULT_VIDEO_EXTENSIONS + EXTRA_VIDEO_EXTENSIONS
 
+# Varsayılan çıktı alt klasörü ve dönüştürme sürerken kullanılan geçici uzantı
+OUTPUT_SUBDIR_NAME = "MP4_Duzeltildi"
+TEMP_OUTPUT_SUFFIX = ".tmp.mp4"
+
 # MP4 kapsayıcısına olduğu gibi kopyalanabilen ses codec'leri
 MP4_SAFE_AUDIO_CODECS = ("aac", "mp3")
 
 # FFmpeg / ExifTool için "standart" örnekleme oranları
 STANDARD_SAMPLE_RATES = (32000, 44100, 48000)
+
+# Ses düzeltme seviyeleri (Android ile aynı anahtarlar): (etiket, anahtar)
+AUDIO_LEVEL_CHOICES: Tuple[Tuple[str, str], ...] = (
+    ("Kapalı (Orijinal ses)", "off"),
+    ("Hafif (Dip gürültüsü azalt + ses dengele)", "light"),
+    ("Güçlü (Mini kamera — çok kötü ses)", "strong"),
+)
+AUDIO_LEVELS: Tuple[str, ...] = tuple(key for _label, key in AUDIO_LEVEL_CHOICES)
+AUDIO_LEVEL_DESCRIPTIONS: Dict[str, str] = {
+    "off": "Ses filtrelenmez; kaynaktaki hâliyle aktarılır.",
+    "light": ("Uğultu ve hışırtı hafifçe azaltılır, ses yüksekliği dengelenir. "
+              "Doğal tını korunur."),
+    "strong": ("Tıkırtı, uğultu ve hışırtı güçlü biçimde temizlenir, konuşma öne "
+               "çıkarılır. Müzik ve ortam sesleri bir miktar zayıflayabilir."),
+}
 
 # Dönüştürme modları
 # Not: Varsayılan mod "retro_grain" (Birebir Retro) — açıklamalar "neden bu /
@@ -377,8 +396,14 @@ class MediaInfo:
         return (
             self.video_is_h264
             and (self.pix_fmt or "").lower() == "yuv420p"
+            and not self.is_full_range
             and not self.has_odd_dimensions
         )
+
+    @property
+    def is_quarter_turned(self) -> bool:
+        """Kaynakta 90°/270° dönüş etiketi var mı? (yeniden kodlarken FFmpeg uygular)"""
+        return abs(int(self.rotation or 0)) % 180 == 90
 
     @property
     def resolution_text(self) -> str:
@@ -642,11 +667,14 @@ def metadata_tag_arguments(
     resolved_date: Optional[dt.datetime] = None,
     tz_offset: str = "+00:00",
     copy_metadata: bool = True,
+    write_date_tag: bool = True,
 ) -> List[str]:
     """FFmpeg -metadata çiftlerini üretir (Android ile birebir aynı kurallar).
 
     * `date`: çözülen tarih geçerliyse yyyy-MM-dd yazılır; geçerli tarih yoksa ve
       gömülü "date" sahte fabrika tarihiyse (2010-06-29) "-metadata date=" ile boşaltılır.
+      `write_date_tag=False` (tam saatli tarihi ExifTool yazacaksa) etiket boş bırakılır;
+      yoksa saati olmayan bu değer Keys:DateTimeOriginal olarak ExifTool'unkini gölgeler.
     * `creation_time`: format ve akış için tek temiz değer; biçim mvhd ile birebir
       aynıdır (yyyy-MM-ddTHH:mm:ss.000000Z). Kaynaktaki çift/noktalı virgüllü değer ezilir.
     * `copy_metadata`: artist, copyright, ISRC, comment, description, make, model, location.
@@ -656,7 +684,8 @@ def metadata_tag_arguments(
 
     # 1) date sızıntısı (2010-06-29)
     if resolved_date is not None:
-        args += ["-metadata", f"date={resolved_date.strftime('%Y-%m-%d')}"]
+        date_text = resolved_date.strftime("%Y-%m-%d") if write_date_tag else ""
+        args += ["-metadata", f"date={date_text}"]
     else:
         source_date = (str(tags.get("date") or "").strip()
                        or str(tags.get("creation_time") or "").strip())
@@ -714,16 +743,135 @@ def build_video_filters(info: MediaInfo, mode_key: str, rotate: int = 0) -> List
     return filters
 
 
-def build_audio_arguments(info: MediaInfo, enhance_audio: bool = False) -> List[str]:
+# --------------------------------------------------------------------------- #
+# Ses düzeltme (Android AudioRepair.kt ile birebir aynı kurallar)
+# --------------------------------------------------------------------------- #
+
+# Gürültü tabanı ölçümü: en fazla bu kadar saniye, 0,1 sn'lik pencerelerle taranır
+NOISE_SCAN_SECONDS = 180
+_NOISE_SILENCE_DB = -85.0       # dijital sessizlik ölçüme katılmaz
+_AFFTDN_FLOOR_MIN = -80.0       # afftdn "nf" sınırları
+_AFFTDN_FLOOR_MAX = -20.0
+_RMS_LEVEL_RE = re.compile(r"RMS_level=(-?\d+(?:\.\d+)?)")
+
+_AUDIO_HIGHPASS = {
+    "light": "highpass=f=80",
+    "strong": "highpass=f=100,highpass=f=100",
+}
+
+
+@dataclass(frozen=True)
+class NoiseProfile:
+    """Kaynak sesin ölçülen gürültü tabanı ve gür bölümlerinin seviyesi (dB)."""
+
+    floor_db: float
+    loud_db: float
+
+
+def normalize_audio_level(value) -> str:
+    """Ses düzeltme ayarını 'off' / 'light' / 'strong' değerine indirger."""
+    if isinstance(value, bool):
+        return "light" if value else "off"
+    text = str(value or "").strip().lower()
+    return text if text in AUDIO_LEVELS else "off"
+
+
+def noise_profile_from_levels(levels: Sequence[float]) -> Optional[NoiseProfile]:
+    """Pencere RMS değerlerinden gürültü profilini (10. ve 90. yüzdelik) çıkarır."""
+    values = sorted(v for v in levels if v > _NOISE_SILENCE_DB)
+    if len(values) < 5:
+        return None
+    return NoiseProfile(floor_db=values[len(values) // 10],
+                        loud_db=values[len(values) * 9 // 10])
+
+
+def measure_noise(path: str, ffmpeg_path: str = "ffmpeg", timeout: float = 180.0,
+                  on_start: Optional[Callable[[subprocess.Popen], None]] = None,
+                  ) -> Optional[NoiseProfile]:
+    """Kaynağın gürültü tabanını ölçer; ölçülemezse None döner (işlem durmaz).
+
+    `on_start` çalışan FFmpeg sürecini alır; çağıran isterse ölçümü yarıda kesebilir.
+    """
+    cmd = [
+        ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-t", str(NOISE_SCAN_SECONDS), "-i", path, "-map", "0:a:0", "-vn",
+        "-af", ("highpass=f=100,highpass=f=100,aresample=16000,asetnsamples=n=1600,"
+                "astats=metadata=1:reset=1:measure_perchannel=none:"
+                "measure_overall=RMS_level,"
+                "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-"),
+        "-f", "null", "-",
+    ]
+    try:
+        with popen_hidden(cmd) as proc:
+            try:
+                if on_start is not None:
+                    on_start(proc)
+                output, _errors = proc.communicate(timeout=timeout)
+            except BaseException:
+                proc.kill()
+                raise
+    except Exception:
+        return None
+    return noise_profile_from_levels(
+        [float(v) for v in _RMS_LEVEL_RE.findall(decode_bytes(output))])
+
+
+def _denoise_filter(level: str, noise: Optional[NoiseProfile]) -> str:
+    """afftdn filtresi: gürültü tabanı ölçüldüyse sabit, ölçülemediyse izlemeli."""
+    offset, reduction = (8.0, 30) if level == "strong" else (5.0, 12)
+    if noise is None:
+        return f"afftdn=nr={reduction}:nf=-40:tn=1"
+    # Sürekli sesli kayıtlarda (müzik, dalga) seviye farkı küçüktür; tabanı fark
+    # kadar yükseltmek asıl sesin gürültü sanılıp silinmesini önler.
+    offset = min(offset, max(0.0, noise.loud_db - noise.floor_db))
+    floor = max(_AFFTDN_FLOOR_MIN, min(_AFFTDN_FLOOR_MAX, noise.floor_db + offset))
+    residual = max(_AFFTDN_FLOOR_MIN, floor - reduction)
+    return f"afftdn=nr={reduction}:nf={floor:.1f}:rf={residual:.1f}"
+
+
+def build_audio_filter(level: str, noise: Optional[NoiseProfile] = None) -> str:
+    """Seçilen ses düzeltme seviyesinin filtre zincirini üretir.
+
+    afftdn sesi sabit 25 ms geciktirir; `asetpts` bu gecikmeyi geri alır, zincirin
+    sonundaki `aresample` da ses başlangıcını 0'a hizalar (dudak senkronu korunur).
+    """
+    level = normalize_audio_level(level)
+    if level == "off":
+        return "aresample=async=1:first_pts=0"
+    filters = [_AUDIO_HIGHPASS[level], _denoise_filter(level, noise),
+               "asetpts=PTS-0.025/TB"]
+    if level == "strong":
+        filters.insert(0, "adeclick")
+        filters.append("equalizer=f=2800:t=q:w=0.9:g=3")
+    filters += ["loudnorm=I=-16:TP=-1.5:LRA=11", "aresample=async=1:first_pts=0"]
+    return ",".join(filters)
+
+
+def build_audio_preview_command(path: str, output_wav: str, level: str,
+                                noise: Optional[NoiseProfile] = None,
+                                start: float = 0.0, seconds: float = 10.0,
+                                ffmpeg_path: str = "ffmpeg") -> List[str]:
+    """Kısa bir ses örneğini (önce/sonra dinleme) WAV olarak çıkaran komut."""
+    return [
+        ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-ss", f"{max(0.0, start):.3f}", "-t", f"{seconds:g}", "-i", path,
+        "-map", "0:a:0", "-vn", "-af", build_audio_filter(level, noise),
+        "-ar", "44100", "-c:a", "pcm_s16le", "-y", output_wav,
+    ]
+
+
+def build_audio_arguments(info: MediaInfo, audio_level: str = "off",
+                          noise: Optional[NoiseProfile] = None) -> List[str]:
     """Ses akışı için FFmpeg argümanlarını üretir.
 
-    `enhance_audio=True` ise AAC zaten olsa bile yeniden kodlanır ve hafif
-    iyileştirme filtresi (`highpass` + `loudnorm`) uygulanır.
+    `audio_level` "light" / "strong" ise AAC zaten olsa bile yeniden kodlanır ve
+    ses düzeltme zinciri (bkz. `build_audio_filter`) uygulanır.
     """
     if not info.has_audio:
         return ["-an"]
 
-    if enhance_audio:
+    level = normalize_audio_level(audio_level)
+    if level != "off":
         args = ["-c:a", "aac"]
         args += ["-b:a", "128k" if info.audio_channels <= 1 else "192k"]
         # loudnorm dahili olarak 192 kHz'e yükseltir; çıktıyı her zaman
@@ -732,7 +880,7 @@ def build_audio_arguments(info: MediaInfo, enhance_audio: bool = False) -> List[
             args += ["-ar", str(int(info.audio_sample_rate))]
         else:
             args += ["-ar", "44100"]
-        args += ["-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=async=1:first_pts=0"]
+        args += ["-af", build_audio_filter(level, noise)]
         return args
 
     if info.audio_is_mp4_safe:
@@ -804,11 +952,13 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
                          ffmpeg_path: str = "ffmpeg",
                          with_progress: bool = True,
                          use_gpu: bool = True, hw_encoder: str = "libx264",
-                         rotate: int = 0, enhance_audio: bool = False,
+                         rotate: int = 0, audio_level: str = "off",
+                         noise: Optional[NoiseProfile] = None,
                          resolved_date: Optional[dt.datetime] = None,
                          tz_offset: str = "+00:00",
                          copy_metadata: bool = True,
-                         google_photos_tz_fix: bool = True) -> List[str]:
+                         google_photos_tz_fix: bool = True,
+                         write_date_tag: bool = True) -> List[str]:
     """Dönüştürme için FFmpeg komutunu (argüman listesi) üretir.
 
     * `use_gpu` / `hw_encoder`: yalnızca yeniden kodlama gereken smart,
@@ -818,10 +968,12 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
     * `CPU_ONLY_MODES` içindeki modlarda (`retro_grain`, `lossless`, `container`,
       `remux`) `use_gpu=True` verilse bile GPU güvenle devre dışı bırakılır.
     * `rotate`: 0/90/180/270 — 0 ise döndürme filtresi eklenmez.
-    * `enhance_audio`: açıksa (container hariç) ses AAC'ye yeniden kodlanır.
+    * `audio_level`: "light" / "strong" ise (container hariç) ses düzeltilip AAC'ye
+      yeniden kodlanır; `noise` ölçülen gürültü tabanıdır (bkz. `measure_noise`).
     * `resolved_date` / `tz_offset`: çözülen yerel tarih (+ ofset). Verilirse
       `date=yyyy-MM-dd` ve tek temiz `creation_time` (yyyy-MM-ddTHH:mm:ss.000000Z) yazılır.
-    * `copy_metadata`: artist/copyright/ISRC/comment/description/make/model/location korunur.
+    * `copy_metadata`: artist/copyright/ISRC/comment/description/make/model/location korunur;
+      kapalıysa kaynaktaki hiçbir etiket (konum dahil) kopyalanmaz, yalnız tarih yazılır.
     * `google_photos_tz_fix`: true -> `+faststart+use_metadata_tags`, false -> `+faststart`.
 
     Not: `-map_metadata` argümanlarında ASLA `?` kullanılmaz.
@@ -856,16 +1008,20 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
     cmd += ["-sn", "-dn"]
 
     # Metadata aktarımı — '?' karakteri YASAK
-    cmd += ["-map_metadata", "0"]
-    cmd += ["-map_metadata:s:v", "0:s:v"]
-    if info.has_audio:
-        cmd += ["-map_metadata:s:a", "0:s:a"]
+    if copy_metadata:
+        cmd += ["-map_metadata", "0"]
+        cmd += ["-map_metadata:s:v", "0:s:v"]
+        if info.has_audio:
+            cmd += ["-map_metadata:s:a", "0:s:a"]
+    else:
+        cmd += ["-map_metadata", "-1"]
     # date sızıntısı / tek temiz creation_time / klasik MP4 atomları (Android ile eşit)
     cmd += metadata_tag_arguments(
         info,
         resolved_date=resolved_date,
         tz_offset=tz_offset,
         copy_metadata=copy_metadata,
+        write_date_tag=write_date_tag,
     )
 
     video_copy = is_video_copy_mode(info, mode_key, rot)
@@ -875,20 +1031,21 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
         and hw_encoder in GPU_ENCODERS
         and mode_key in GPU_ELIGIBLE_MODES
     )
-    # Ses iyileştirme remux (container) modunda uygulanmaz
-    audio_enhance = bool(enhance_audio) and info.has_audio and mode_key != "container"
+    # Ses düzeltme remux (container) modunda uygulanmaz
+    level = "off" if mode_key == "container" else normalize_audio_level(audio_level)
+    audio_args = build_audio_arguments(info, level, noise)
     gop = compute_gop(info)
 
     if video_copy:
         cmd += ["-c:v", "copy"]
-        cmd += build_audio_arguments(info, enhance_audio=audio_enhance)
+        cmd += audio_args
     elif gpu_active:
         cmd += _gpu_video_arguments(hw_encoder, mode_key)
         cmd += ["-g", str(gop)]
         filters = build_video_filters(info, mode_key, rot)
         if filters:
             cmd += ["-vf", ",".join(filters)]
-        cmd += build_audio_arguments(info, enhance_audio=audio_enhance)
+        cmd += audio_args
         cmd += ["-fps_mode", "vfr"]
     else:
         cmd += [
@@ -913,7 +1070,7 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
         if filters:
             cmd += ["-vf", ",".join(filters)]
 
-        cmd += build_audio_arguments(info, enhance_audio=audio_enhance)
+        cmd += audio_args
         cmd += ["-fps_mode", "vfr"]
 
     # Hedef renk etiketleri: TV aralığı + hedef matris (>=720p bt709, altı smpte170m).
@@ -976,8 +1133,12 @@ class VerifyResult:
 
 
 def verify_output(output_path: str, source: MediaInfo, ffprobe_path: str = "ffprobe",
-                  was_copy: bool = False) -> VerifyResult:
-    """Dönüştürülen MP4'ü FFprobe ile doğrular."""
+                  was_copy: bool = False, rotate: int = 0) -> VerifyResult:
+    """Dönüştürülen MP4'ü FFprobe ile doğrular.
+
+    Yeniden kodlamada 90°/270° döndürme (kullanıcı seçimi veya kaynağın dönüş
+    etiketi) genişlik ile yüksekliğin yer değiştirmesini gerektirir.
+    """
     result = VerifyResult()
 
     if not os.path.isfile(output_path):
@@ -1004,10 +1165,11 @@ def verify_output(output_path: str, source: MediaInfo, ffprobe_path: str = "ffpr
             ok = False
         elif source.width and source.height:
             # Tek piksel pad toleransı dışında çözünürlük aynı kalmalı
-            expected_w = source.width + (1 if source.width % 2 else 0)
-            expected_h = source.height + (1 if source.height % 2 else 0)
-            if (out_info.width not in (source.width, expected_w)
-                    or out_info.height not in (source.height, expected_h)):
+            base_w, base_h = source.width, source.height
+            if not was_copy and (source.is_quarter_turned != (rotate in (90, 270))):
+                base_w, base_h = base_h, base_w
+            if (out_info.width not in (base_w, base_w + base_w % 2)
+                    or out_info.height not in (base_h, base_h + base_h % 2)):
                 result.messages.append(
                     f"Çözünürlük beklenenden farklı: {out_info.resolution_text} "
                     f"(kaynak {source.resolution_text})."
@@ -1066,6 +1228,11 @@ def extension_summary(folder: str, include_subfolders: bool = True,
     return ordered[:limit]
 
 
+def _is_scannable(name: str, exts: Tuple[str, ...]) -> bool:
+    lower = name.lower()
+    return os.path.splitext(lower)[1] in exts and not lower.endswith(TEMP_OUTPUT_SUFFIX)
+
+
 def is_video_file(path: str, extensions: Sequence[str] = ALL_VIDEO_EXTENSIONS) -> bool:
     """Dosya, verilen uzantı listesine göre video mu?"""
     return os.path.splitext(path)[1].lower() in tuple(e.lower() for e in extensions)
@@ -1073,20 +1240,25 @@ def is_video_file(path: str, extensions: Sequence[str] = ALL_VIDEO_EXTENSIONS) -
 
 def scan_folder(folder: str, include_subfolders: bool = True,
                 extensions: Sequence[str] = DEFAULT_VIDEO_EXTENSIONS) -> List[str]:
-    """Klasörü (isteğe bağlı alt klasörlerle) tarar ve video dosyalarını döndürür."""
+    """Klasörü (isteğe bağlı alt klasörlerle) tarar ve video dosyalarını döndürür.
+
+    Uygulamanın kendi çıktıları (alt klasörlerdeki MP4_Duzeltildi) ve yarım kalmış
+    geçici dosyalar (.tmp.mp4) kaynak sayılmaz.
+    """
     exts = tuple(e.lower() for e in extensions)
     found: List[str] = []
     try:
         if include_subfolders:
             for root, dirs, files in os.walk(folder):
-                dirs.sort(key=lambda s: s.lower())
+                dirs[:] = sorted((d for d in dirs if d.lower() != OUTPUT_SUBDIR_NAME.lower()),
+                                 key=lambda s: s.lower())
                 for name in sorted(files, key=lambda s: s.lower()):
-                    if os.path.splitext(name)[1].lower() in exts:
+                    if _is_scannable(name, exts):
                         found.append(os.path.join(root, name))
         else:
             for name in sorted(os.listdir(folder), key=lambda s: s.lower()):
                 full = os.path.join(folder, name)
-                if os.path.isfile(full) and os.path.splitext(name)[1].lower() in exts:
+                if os.path.isfile(full) and _is_scannable(name, exts):
                     found.append(full)
     except OSError:
         return found

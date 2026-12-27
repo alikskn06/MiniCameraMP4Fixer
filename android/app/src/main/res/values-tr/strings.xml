@@ -37,6 +37,7 @@
     <string name="status_pending">Bekliyor</string>
     <string name="status_running">Dönüştürülüyor</string>
     <string name="status_done">Tamamlandı</string>
+    <string name="status_test_done">Test tamam</string>
     <string name="status_skipped">Atlandı</string>
     <string name="status_error">Hata</string>
     <string name="status_cancelled">İptal</string>
@@ -101,7 +102,9 @@
     <string name="log_verify_ok">Doğrulama başarılı (EXIF ✔)</string>
     <string name="log_verify_warn">Doğrulama uyarısı: %1$s</string>
     <string name="log_remux_audio">Ses AAC\'ye çevriliyor (kapsayıcı modu)</string>
-    <string name="log_enhance_audio">Ses iyileştirme açık (highpass + loudnorm)</string>
+    <string name="log_audio_level">Ses düzeltme: %1$s (gürültü tabanı %2$d dB)</string>
+    <string name="log_audio_level_unmeasured">Ses düzeltme: %1$s (gürültü tabanı ölçülemedi, otomatik izleniyor)</string>
+    <string name="log_audio_level_ignored">Kapsayıcı modunda ses düzeltme uygulanmaz</string>
     <string name="log_summary">Özet: %1$d başarılı, %2$d atlanan, %3$d hatalı, %4$d iptal</string>
     <string name="log_probe_fallback">FFprobe yok, MediaMetadataRetriever / RIFF okuyucu kullanılıyor</string>
     <string name="log_metadata_date_missing">Kullanılabilir tarih yok, dosya tarihi kullanılacak</string>
@@ -109,6 +112,7 @@
 
     <!-- Çıktı doğrulama -->
     <string name="verify_no_video">Çıktıda video akışı yok</string>
+    <string name="verify_no_audio">Kaynakta ses varken çıktıda ses akışı yok</string>
     <string name="verify_duration">Süre uyuşmuyor (kaynak %1$s, çıktı %2$s)</string>
     <string name="verify_empty_size">Çıktı boyutu 0</string>
     <string name="verify_codec">Beklenen codec %1$s, bulunan %2$s</string>
@@ -148,8 +152,13 @@
     <string name="setting_gpu_locked_reason">CPU\'ya kilitli: %1$s modu GPU kullanmaz.</string>
     <string name="setting_rotate">Varsayılan döndürme</string>
     <string name="setting_rotate_desc">Otomatik döndürme yapılmaz; özel seçimi olmayan tüm videolara uygulanır.</string>
-    <string name="setting_enhance_audio">Hafif ses iyileştirme</string>
-    <string name="setting_enhance_audio_desc">highpass=f=80 + loudnorm -16 LUFS, örnekleme hızı standart değere sabitlenir. Varsayılan kapalı.</string>
+    <string name="setting_audio_level">Ses düzeltme</string>
+    <string name="audio_level_off">Kapalı</string>
+    <string name="audio_level_light">Hafif</string>
+    <string name="audio_level_strong">Güçlü</string>
+    <string name="audio_level_off_desc">Ses kaydedildiği gibi aktarılır. Mini kameranızın sesi hışırtılı veya kısıksa açın.</string>
+    <string name="audio_level_light_desc">Uğultu ve hışırtıyı hafifçe azaltır, ses yüksekliğini dengeler. Doğal tını korunur.</string>
+    <string name="audio_level_strong_desc">Tıkırtı, uğultu ve hışırtıyı güçlü biçimde temizler, konuşmayı öne çıkarır. Müzik ve ortam sesleri zayıflayabilir.</string>
 
     <string name="setting_date_source">Tarih kaynağı</string>
     <string name="date_source_smart">Akıllı (sahte tarihi atla)</string>

@@ -16,8 +16,16 @@ object QueueRecovery {
     private const val FIELD_URI = "uri"
     private const val FIELD_NAME = "name"
     private const val FIELD_ROTATE = "rotate"
+    private const val FIELD_SIZE = "size"
+    private const val FIELD_MODIFIED = "modified"
 
-    data class SavedEntry(val uri: Uri, val displayName: String, val rotateOverride: Int?)
+    data class SavedEntry(
+        val uri: Uri,
+        val displayName: String,
+        val rotateOverride: Int?,
+        val sizeBytes: Long = 0L,
+        val lastModifiedMs: Long = 0L
+    )
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(LocaleHelper.PREFS_NAME, Context.MODE_PRIVATE)
@@ -26,15 +34,14 @@ object QueueRecovery {
         try {
             val arr = JSONArray()
             items.forEach { item ->
-                val unfinished = item.status == ItemStatus.PENDING ||
-                    item.status == ItemStatus.ERROR ||
-                    item.status == ItemStatus.CANCELLED
-                if (!unfinished) return@forEach
+                if (!item.needsConversion) return@forEach
                 if (!hasPersistedAccess(context, item.uri)) return@forEach
                 val obj = JSONObject()
                 obj.put(FIELD_URI, item.uri.toString())
                 obj.put(FIELD_NAME, item.displayName)
                 item.rotateOverride?.let { obj.put(FIELD_ROTATE, it) }
+                obj.put(FIELD_SIZE, item.sizeBytes)
+                obj.put(FIELD_MODIFIED, item.lastModifiedMs)
                 arr.put(obj)
             }
             val e = prefs(context).edit()
@@ -65,7 +72,7 @@ object QueueRecovery {
                 } catch (_: Exception) {
                     null
                 } ?: continue
-                out += SavedEntry(uri, name, rotate)
+                out += SavedEntry(uri, name, rotate, obj.optLong(FIELD_SIZE, 0L), obj.optLong(FIELD_MODIFIED, 0L))
             }
         } catch (_: Exception) {
             return emptyList()

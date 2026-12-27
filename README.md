@@ -13,7 +13,8 @@
 - **Renk, kırpmasız çıktı ve akıcı sarma:** `pc` / `yuvj*` → `yuv420p` (`color_range tv`, `≥720p` `bt709` / `<720p` `smpte170m`), tek boyutlarda 1 px siyah `pad`, 1 sn keyframe (`-g`) ve `-avoid_negative_ts make_zero`.
 - **Akıllı tarih ve Google Fotoğraflar saat düzeltmesi:** `smart` (varsayılan) sahte fabrika tarihlerini (`2010:06:29`, `<2018`) atlayıp dosya tarihini alır ve eski `date` sızıntısını önler. Varsayılan açık `+faststart+use_metadata_tags` ile UTC `creation_time` ve yerel ofsetli (`+03:00` vb.) etiketler yazılır (`artist`, `copyright`, `ISRC` korunur). Kapatılırsa `+faststart` klasik MP4 atomu üretir.
 - **Metadata & güvenlik:** ExifTool ile EXIF/GPS/kamera bilgileri MP4'e aktarılıp doğrulanır; Windows dosya tarihleri Win32 `SetFileTime` ile kopyalanır. Orijinale dokunulmaz (`.tmp.mp4` + atomik taşıma).
-- **Ek araçlar:** İsteğe bağlı döndürme (`0/90/180/270°`), hafif ses iyileştirme (`highpass=f=80` + `loudnorm`), kuyruk sonu aksiyonu (ses / klasör / uyku / kapatma), sürükle-bırak arayüz ve **Teknik & EXIF İncele** ekranı.
+- **İsteğe bağlı ses düzeltme:** Mini kameraların hışırtılı, uğultulu ve kısık sesi için **Kapalı** (varsayılan) / **Hafif** / **Güçlü** seçenekleri; Windows'ta videonun 10 saniyesini **Orijinal** ve **Düzeltilmiş** olarak dönüştürmeden önce dinleyebilirsiniz ([ayrıntılar](#ses-düzeltme)).
+- **Ek araçlar:** İsteğe bağlı döndürme (`0/90/180/270°`), hatırlanan ayarlar, kuyruk sonu aksiyonu (ses / klasör / uyku / kapatma), sürükle-bırak arayüz ve **Teknik & EXIF İncele** ekranı.
 
 ## Dönüştürme modları
 
@@ -27,13 +28,23 @@
 | **Matematiksel Kayıpsız (Arşiv)** | `libx264` CRF 0, `veryslow` (bazı oynatıcılar/Google Fotoğraflar açmayabilir) | Hayır |
 | **Sadece Kapsayıcı Değiştir (-c copy)** | Video kopyalanır (MJPEG/XviD Google Fotoğraflar'da siyah kalabilir) | Hayır |
 
-*Ses:* AAC kopyalanır; diğerleri AAC'ye çevrilir (mono 128k, stereo+ 192k; 32000/44100/48000 Hz korunur, diğerleri 44100 Hz).
+*Ses:* AAC (Windows'ta MP3 de) kopyalanır; diğerleri AAC'ye çevrilir (mono 128k, stereo+ 192k; 32000/44100/48000 Hz korunur, diğerleri 44100 Hz).
+
+## Ses düzeltme
+
+| Seçenek | Ne yapar | Ne zaman |
+| --- | --- | --- |
+| **Kapalı** *(varsayılan)* | Sese dokunmaz | Ses zaten iyiyse |
+| **Hafif** | Uğultu ve hışırtıyı hafifçe azaltır, ses yüksekliğini dengeler (`highpass` + `afftdn` + `loudnorm`) | Doğal ortam sesi önemliyse |
+| **Güçlü** | Tıkırtıları siler, gürültüyü güçlü temizler, konuşmayı öne çıkarır (`adeclick` + `highpass` + `afftdn` + `equalizer` + `loudnorm`) | Konuşma hışırtıya karışıyorsa; müzik ve ortam sesi zayıflayabilir |
+
+Gürültü seviyesi her videoda önce ölçülür ve temizleme ona göre ayarlanır. Düzeltme açıkken AAC ses de yeniden kodlanır. *Sadece Kapsayıcı Değiştir* modunda ve sessiz videolarda uygulanmaz.
 
 ## Hızlı kullanım (Windows)
 
 1. GitHub **Releases**'tan `MiniKameraMP4Fixer.exe` dosyasını çalıştırın; eksik araç varsa **Otomatik Kur**'a tıklayın.
 2. Videoları/klasörleri sürükleyip bırakın (varsayılan `.avi`; isteğe bağlı diğer video uzantıları) ve **Başlat**'a basın.
-3. Çıktılar kaynak içindeki `MP4_Duzeltildi\` klasörüne yazılır (`.mp4` kaynaklar `<ad>_duzeltilmis.mp4` olur). Karttaki **İncele** ile kaynak/çıktıyı yan yana karşılaştırın.
+3. Çıktılar kaynak içindeki `MP4_Duzeltildi\` klasörüne yazılır (`.mp4` kaynaklar `<ad>_duzeltilmis.mp4` olur; `a.avi` ve `a.mov` gibi aynı adlı kaynaklar `a.mp4` ve `a_mov.mp4` olarak ayrılır). Karttaki **İncele** ile kaynak/çıktıyı yan yana karşılaştırın.
 
 ## Android sürümü (`android/`)
 

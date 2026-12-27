@@ -37,6 +37,7 @@
     <string name="status_pending">Queued</string>
     <string name="status_running">Converting</string>
     <string name="status_done">Done</string>
+    <string name="status_test_done">Test done</string>
     <string name="status_skipped">Skipped</string>
     <string name="status_error">Error</string>
     <string name="status_cancelled">Cancelled</string>
@@ -101,7 +102,9 @@
     <string name="log_verify_ok">Verification passed (EXIF ✔)</string>
     <string name="log_verify_warn">Verification warning: %1$s</string>
     <string name="log_remux_audio">Converting audio to AAC (container mode)</string>
-    <string name="log_enhance_audio">Audio enhancement enabled (highpass + loudnorm)</string>
+    <string name="log_audio_level">Audio repair: %1$s (noise floor %2$d dB)</string>
+    <string name="log_audio_level_unmeasured">Audio repair: %1$s (noise floor could not be measured, tracking it automatically)</string>
+    <string name="log_audio_level_ignored">Container mode does not apply audio repair</string>
     <string name="log_summary">Summary: %1$d done, %2$d skipped, %3$d failed, %4$d cancelled</string>
     <string name="log_probe_fallback">FFprobe unavailable, using MediaMetadataRetriever / RIFF reader</string>
     <string name="log_metadata_date_missing">No usable date found, file date will be used</string>
@@ -109,6 +112,7 @@
 
     <!-- Output verification -->
     <string name="verify_no_video">No video stream in output</string>
+    <string name="verify_no_audio">No audio stream in output although the source has one</string>
     <string name="verify_duration">Duration mismatch (source %1$s, output %2$s)</string>
     <string name="verify_empty_size">Output size is 0</string>
     <string name="verify_codec">Expected codec %1$s, found %2$s</string>
@@ -148,8 +152,13 @@
     <string name="setting_gpu_locked_reason">Locked to CPU: %1$s never uses the GPU.</string>
     <string name="setting_rotate">Default rotation</string>
     <string name="setting_rotate_desc">Never rotates automatically; applies to every video without an override.</string>
-    <string name="setting_enhance_audio">Light audio enhancement</string>
-    <string name="setting_enhance_audio_desc">highpass=f=80 + loudnorm -16 LUFS, sample rate locked to a standard value. Off by default.</string>
+    <string name="setting_audio_level">Audio repair</string>
+    <string name="audio_level_off">Off</string>
+    <string name="audio_level_light">Light</string>
+    <string name="audio_level_strong">Strong</string>
+    <string name="audio_level_off_desc">Audio is kept as recorded. Turn it on if your mini camera sounds noisy or too quiet.</string>
+    <string name="audio_level_light_desc">Slightly reduces hum and hiss and evens out the volume. Keeps the natural tone.</string>
+    <string name="audio_level_strong_desc">Strongly removes clicks, hum and hiss and brings speech forward. Music and ambience may get weaker.</string>
 
     <string name="setting_date_source">Date source</string>
     <string name="date_source_smart">Smart (skip fake dates)</string>

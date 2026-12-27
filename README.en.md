@@ -13,7 +13,8 @@
 - **Accurate color, no cropping & smooth seeking:** Converts `pc` / `yuvj*` → `yuv420p` (`color_range tv`, `bt709` for `≥720p` / `smpte170m` for `<720p`), pads odd dimensions by 1 px, and sets 1-second keyframes (`-g`) + `-avoid_negative_ts make_zero`.
 - **Smart dates & Google Photos timezone fix:** `smart` (default) skips fake factory dates (`2010:06:29`, `<2018`), falls back to file timestamps, and prevents old `date` leaks. Default-on `+faststart+use_metadata_tags` writes UTC `creation_time` and explicit local-offset tags (`+03:00`, etc.) while keeping `artist`, `copyright`, and `ISRC`; disabling writes classic `+faststart` MP4 atoms.
 - **Metadata & safety:** ExifTool copies and verifies EXIF/GPS/camera tags; Win32 `SetFileTime` clones Windows file dates. Non-destructive (`.tmp.mp4` + atomic rename).
-- **Extras:** Optional rotation (`0/90/180/270°`), light audio cleanup (`highpass=f=80` + `loudnorm`), post-queue action (sound / open folder / sleep / shutdown), drag-and-drop UI, and side-by-side **Technical & EXIF Inspector**.
+- **Optional audio repair:** **Off** (default) / **Light** / **Strong** for the hiss, hum and low volume typical of mini cameras; on Windows you can listen to 10 seconds of the video as **Orijinal** and **Düzeltilmiş** before converting ([details](#audio-repair)).
+- **Extras:** Optional rotation (`0/90/180/270°`), remembered settings, post-queue action (sound / open folder / sleep / shutdown), drag-and-drop UI, and side-by-side **Technical & EXIF Inspector**.
 
 ## Conversion modes
 
@@ -27,13 +28,23 @@
 | **Matematiksel Kayıpsız (Lossless Archive)** | `libx264` CRF 0, `veryslow` (may not play in Google Photos / some players) | No |
 | **Sadece Kapsayıcı Değiştir (-c copy)** | Copies video stream untouched (MJPEG/XviD may stay black in Google Photos) | No |
 
-*Audio:* AAC is copied; other codecs convert to AAC (128k mono, 192k stereo+; 32000/44100/48000 Hz preserved, else 44100 Hz).
+*Audio:* AAC (plus MP3 on Windows) is copied; other codecs convert to AAC (128k mono, 192k stereo+; 32000/44100/48000 Hz preserved, else 44100 Hz).
+
+## Audio repair
+
+| Option | What it does | When to use |
+| --- | --- | --- |
+| **Off** (*Kapalı*, default) | Leaves the audio alone | The audio is already fine |
+| **Light** (*Hafif*) | Slightly reduces hum and hiss, evens out the volume (`highpass` + `afftdn` + `loudnorm`) | Natural ambience matters |
+| **Strong** (*Güçlü*) | Removes clicks, cleans noise strongly, brings speech forward (`adeclick` + `highpass` + `afftdn` + `equalizer` + `loudnorm`) | Speech is buried in hiss; music and ambience may get weaker |
+
+The noise level of each video is measured first and the cleanup is tuned to it. When repair is on, AAC audio is re-encoded too. It is not applied in container-only mode or to silent videos.
 
 ## Quick start (Windows)
 
 1. Run `MiniKameraMP4Fixer.exe` from GitHub **Releases** and click **Otomatik Kur** if tools are missing.
 2. Drag and drop videos/folders (`.avi` by default; optional toggle for other formats) and click **Başlat**.
-3. Outputs go to `MP4_Duzeltildi\` inside the source folder (`.mp4` inputs become `<name>_duzeltilmis.mp4`). Click **İncele** to compare source and output side by side.
+3. Outputs go to `MP4_Duzeltildi\` inside the source folder (`.mp4` inputs become `<name>_duzeltilmis.mp4`; same-named sources such as `a.avi` and `a.mov` become `a.mp4` and `a_mov.mp4`). Click **İncele** to compare source and output side by side.
 
 ## Android app (`android/`)
 

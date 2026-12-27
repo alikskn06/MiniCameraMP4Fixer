@@ -15,6 +15,7 @@ data class ResolvedDate(val local: LocalDateTime, val fromEmbedded: Boolean)
 /** Doğrulama uyarıları (metinler servis tarafından string kaynaklarından üretilir). */
 sealed class VerifyIssue {
     object NoVideo : VerifyIssue()
+    object NoAudio : VerifyIssue()
     object EmptySize : VerifyIssue()
     data class Duration(val sourceMs: Long, val outputMs: Long) : VerifyIssue()
     data class Codec(val expected: String, val found: String) : VerifyIssue()
@@ -276,6 +277,7 @@ object MetadataHelper {
         if (output.videoCodec.isBlank() || output.width <= 0 || output.height <= 0) {
             issues += VerifyIssue.NoVideo
         }
+        if (source.hasAudio && !output.hasAudio) issues += VerifyIssue.NoAudio
         if (outputSize <= 0L) issues += VerifyIssue.EmptySize
         // Hızlı test dönüşümünde (-t N) çıktı süresi kasıtlı olarak kısadır; süre kontrolü atlanır.
         if (plan.maxDurationSec == null && source.durationMs > 0 && output.durationMs > 0) {

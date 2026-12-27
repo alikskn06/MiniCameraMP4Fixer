@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import com.albus.minicameramp4fixer.MainActivity
 import com.albus.minicameramp4fixer.R
 import com.albus.minicameramp4fixer.core.AppState
+import com.albus.minicameramp4fixer.core.AudioRepair
 import com.albus.minicameramp4fixer.core.BuildPlan
 import com.albus.minicameramp4fixer.core.ConversionSettings
 import com.albus.minicameramp4fixer.core.ConversionSummary
@@ -30,6 +31,7 @@ import com.albus.minicameramp4fixer.core.LogLevel
 import com.albus.minicameramp4fixer.core.MediaEngine
 import com.albus.minicameramp4fixer.core.MediaInfo
 import com.albus.minicameramp4fixer.core.MetadataHelper
+import com.albus.minicameramp4fixer.core.NoiseProfile
 import com.albus.minicameramp4fixer.core.OutputRef
 import com.albus.minicameramp4fixer.core.PublishOutcome
 import com.albus.minicameramp4fixer.core.QueueItem
@@ -45,6 +47,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Arka plan dönüştürme servisi:
@@ -534,13 +537,15 @@ class ConversionService : Service() {
             if (settings.mode == ConversionSettings.MODE_CONTAINER && effectiveRotate != 0) {
                 AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_remote_rotate_ignored))
             }
+            val scan = measureNoise(ctx, logCtx, runner, settings, source, inputPath)
+            if (AppState.cancelRequested || scan.cancelled) return cancelItem(logCtx, item)
+            val noise = scan.profile
             var plan = MediaEngine.buildArgs(
                 settings, source, inputPath, outTemp.absolutePath, effectiveRotate, metadata, gpuAvailable, false,
-                maxDurationSec
+                maxDurationSec, noise
             )
             if (plan.copyVideo) AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_copy_video))
             if (plan.usedMediacodec) AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_gpu_selected))
-            if (plan.enhanceAudio) AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_enhance_audio))
             if (settings.mode == ConversionSettings.MODE_CONTAINER && source.hasAudio &&
                 !source.audioCodec.equals("aac", ignoreCase = true)
             ) {
@@ -555,15 +560,13 @@ class ConversionService : Service() {
                 AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_hw_fallback))
                 plan = MediaEngine.buildArgs(
                     settings, source, inputPath, outTemp.absolutePath, effectiveRotate, metadata, gpuAvailable, true,
-                    maxDurationSec
+                    maxDurationSec, noise
                 )
                 runResult = executeFfmpeg(ctx, logCtx, runner, plan, source, item)
             }
             if (AppState.cancelRequested || runResult.cancelled) {
                 if (outTemp.exists()) outTemp.delete()
-                AppState.updateItem(item.id) { it.copy(status = ItemStatus.CANCELLED) }
-                AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_cancelled))
-                return ItemOutcome(ItemStatus.CANCELLED)
+                return cancelItem(logCtx, item)
             }
             if (!runResult.success || !outTemp.exists() || outTemp.length() <= 0L) {
                 if (outTemp.exists()) outTemp.delete()
@@ -607,9 +610,10 @@ class ConversionService : Service() {
                     return failItem(logCtx, item, logCtx.getString(PublishOutcome.errorRes(publishOutcome.error)))
             }
 
-            // Orijinali silme: YALNIZCA doğrulama %100 başarılıysa ve SAF silme izni varsa
+            // Orijinali silme: YALNIZCA doğrulama %100 başarılıysa ve SAF silme izni varsa.
+            // Hızlı test çıktısı yalnızca ilk saniyeleri içerir; orijinal ASLA silinmez.
             var sourceDeleted = false
-            if (settings.deleteOriginalAfterVerify) {
+            if (settings.deleteOriginalAfterVerify && !isTestRun) {
                 if (settings.verifyOutput && verified) {
                     if (StorageHelper.deleteSourceUri(ctx, item.uri)) {
                         sourceDeleted = true
@@ -675,6 +679,56 @@ class ConversionService : Service() {
         }
     }
 
+    private fun cancelItem(logCtx: Context, item: QueueItem): ItemOutcome {
+        AppState.updateItem(item.id) { it.copy(status = ItemStatus.CANCELLED) }
+        AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_cancelled))
+        return ItemOutcome(ItemStatus.CANCELLED)
+    }
+
+    private class NoiseScan(val profile: NoiseProfile? = null, val cancelled: Boolean = false)
+
+    /** Ses düzeltme açıksa kaynağın gürültü tabanını ölçer; ölçülemezse profil boştur (dönüştürme sürer). */
+    private fun measureNoise(
+        ctx: Context,
+        logCtx: Context,
+        runner: FfmpegRunner,
+        settings: ConversionSettings,
+        source: MediaInfo,
+        inputPath: String
+    ): NoiseScan {
+        if (settings.audioLevel == AudioRepair.LEVEL_OFF || !source.hasAudio) return NoiseScan()
+        if (settings.mode == ConversionSettings.MODE_CONTAINER) {
+            AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_audio_level_ignored))
+            return NoiseScan()
+        }
+        val report = File(ctx.cacheDir, "mkf_noise_${System.nanoTime()}.txt")
+        val noise = try {
+            val result = runner.run(
+                args = AudioRepair.noiseScanArgs(inputPath, report.absolutePath),
+                durationMs = 0L,
+                onProgress = { _, _, _ -> },
+                onLog = { },
+                isCancelled = { AppState.cancelRequested }
+            )
+            if (result.cancelled) return NoiseScan(cancelled = true)
+            if (report.exists()) AudioRepair.parseNoiseReport(report.readText()) else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            report.delete()
+        }
+        val level = logCtx.getString(
+            if (settings.audioLevel == AudioRepair.LEVEL_STRONG) R.string.audio_level_strong
+            else R.string.audio_level_light
+        )
+        AppState.appendLog(
+            LogLevel.INFO,
+            if (noise != null) logCtx.getString(R.string.log_audio_level, level, noise.floorDb.roundToInt())
+            else logCtx.getString(R.string.log_audio_level_unmeasured, level)
+        )
+        return NoiseScan(noise)
+    }
+
     private fun executeFfmpeg(
         ctx: Context,
         logCtx: Context,
@@ -717,6 +771,7 @@ class ConversionService : Service() {
 
     private fun issueText(ctx: Context, issue: VerifyIssue): String = when (issue) {
         VerifyIssue.NoVideo -> ctx.getString(R.string.verify_no_video)
+        VerifyIssue.NoAudio -> ctx.getString(R.string.verify_no_audio)
         VerifyIssue.EmptySize -> ctx.getString(R.string.verify_empty_size)
         is VerifyIssue.Duration -> ctx.getString(
             R.string.verify_duration,

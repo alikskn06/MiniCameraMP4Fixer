@@ -197,7 +197,7 @@ object DeviceMediaProbe {
         "video/x-ms-wmv" -> "wmv3"
         "audio/mp4a-latm" -> "aac"
         "audio/mpeg" -> "mp3"
-        "audio/mpeg-L1", "audio/mpeg-L2" -> "mp2"
+        "audio/mpeg-l1", "audio/mpeg-l2" -> "mp2"
         "audio/raw" -> "pcm_s16le"
         "audio/ac3" -> "ac3"
         "audio/eac3" -> "eac3"

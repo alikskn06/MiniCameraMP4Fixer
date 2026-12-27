@@ -40,7 +40,7 @@ STATUS_CANCELLED = "cancelled"
 ACTIVE_STATUSES = (STATUS_ANALYZING, STATUS_CONVERTING, STATUS_METADATA, STATUS_VERIFYING)
 FINAL_STATUSES = (STATUS_DONE, STATUS_SKIPPED, STATUS_ERROR, STATUS_CANCELLED)
 
-DEFAULT_OUTPUT_SUBDIR = "MP4_Duzeltildi"
+DEFAULT_OUTPUT_SUBDIR = media_engine.OUTPUT_SUBDIR_NAME
 THUMB_DIR_NAME = "thumbs"
 
 
@@ -65,7 +65,7 @@ class JobSettings:
     skip_existing: bool = True
     use_gpu: bool = True
     rotate: int = 0                 # 0 | 90 | 180 | 270
-    enhance_audio: bool = False
+    audio_level: str = "off"        # off | light | strong
     after_queue: str = "none"       # none | beep | open_dir | sleep | shutdown
     ffmpeg_path: str = "ffmpeg"
     ffprobe_path: str = "ffprobe"
@@ -162,6 +162,36 @@ def compute_output_path(job: Job, settings: JobSettings) -> str:
     return candidate
 
 
+def assign_output_paths(jobs: List[Job], settings: JobSettings) -> None:
+    """Her işe benzersiz bir çıktı yolu atar.
+
+    Aynı ada sahip kaynaklar (a.avi + a.mov veya farklı klasörlerdeki aynı adlar)
+    birbirinin çıktısını ezmesin / atlatmasın diye sonrakilere kaynak uzantısı,
+    o da doluysa sıra numarası eklenir: a.mp4, a_mov.mp4, a_mov_2.mp4.
+    Kaynak dosyaların kendi yolları da dolu sayılır.
+    """
+    def key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    taken = {key(job.source_path) for job in jobs}
+    for job in jobs:
+        base = compute_output_path(job, settings)
+        candidate = base
+        stem = os.path.splitext(base)[0]
+        ext = os.path.splitext(job.source_path)[1].lstrip(".").lower()
+        number = 1
+        while key(candidate) in taken:
+            suffix = f"_{ext}" if ext else ""
+            candidate = f"{stem}{suffix}" + (f"_{number}" if number > 1 else "") + ".mp4"
+            number += 1
+        taken.add(key(candidate))
+        job.output_path = candidate
+
+
+def temp_output_path(output_path: str) -> str:
+    return os.path.splitext(output_path)[0] + media_engine.TEMP_OUTPUT_SUFFIX
+
+
 def thumb_dir() -> str:
     base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
     path = os.path.join(base, "MiniKameraMP4Fixer", THUMB_DIR_NAME)
@@ -190,6 +220,7 @@ class ConversionManager:
         self._settings = JobSettings()
         self._started_at = 0.0
         self._hw_encoder = "libx264"
+        self._coordinator: Optional[threading.Thread] = None
 
     # ------------------------- olay yayını ------------------------- #
 
@@ -259,9 +290,19 @@ class ConversionManager:
         for job in jobs:
             job.reset_for_run()
             job.copy_mode = False
-        coord = threading.Thread(target=self._run_all, name="mkfix-coordinator", daemon=True)
-        coord.start()
+        assign_output_paths(self._jobs, settings)
+        self._coordinator = threading.Thread(target=self._run_all, name="mkfix-coordinator",
+                                             daemon=True)
+        self._coordinator.start()
         return True
+
+    def wait_stopped(self, timeout: float) -> bool:
+        """`stop()` sonrası işçilerin geçici dosyaları silip bitmesini bekler."""
+        coordinator = self._coordinator
+        if coordinator is None:
+            return True
+        coordinator.join(timeout)
+        return not coordinator.is_alive()
 
     def stop(self) -> None:
         """Aktif dönüşümleri iptal eder ve kuyruğu durdurur."""
@@ -387,8 +428,6 @@ class ConversionManager:
             if not info.has_video:
                 raise MediaEngineError("Dosyada video akışı bulunamadı.")
 
-            job.output_path = compute_output_path(job, settings)
-
             if (settings.skip_existing and os.path.isfile(job.output_path)
                     and os.path.getsize(job.output_path) > 0):
                 job.output_size = os.path.getsize(job.output_path)
@@ -404,7 +443,7 @@ class ConversionManager:
                 return "skipped"
 
             os.makedirs(os.path.dirname(job.output_path), exist_ok=True)
-            tmp_path = os.path.splitext(job.output_path)[0] + ".tmp.mp4"
+            tmp_path = temp_output_path(job.output_path)
             self._remove_file(tmp_path)
 
             job.copy_mode = media_engine.is_video_copy_mode(
@@ -412,16 +451,22 @@ class ConversionManager:
             if settings.rotate and settings.mode == "container":
                 self._log("  Uyarı: Kopyalama (remux) modunda döndürme uygulanamaz; "
                           "video olduğu gibi kopyalanıyor.", "warn")
-            if settings.enhance_audio and settings.mode == "container":
-                self._log("  Not: Kopyalama (remux) modunda ses iyileştirme uygulanmaz.", "warn")
+            noise = self._measure_noise(job, info, settings)
+            if self._cancel.is_set():
+                raise MediaEngineError("İptal edildi")
 
             hw_encoder = self._hw_encoder if settings.use_gpu else "libx264"
+            common_args = dict(
+                rotate=settings.rotate,
+                audio_level=settings.audio_level,
+                noise=noise,
+                copy_metadata=settings.transfer_exif,
+                google_photos_tz_fix=settings.fix_google_tz,
+                **self._date_arguments(job, settings),
+            )
             cmd = media_engine.build_ffmpeg_command(
                 info, settings.mode, tmp_path, settings.ffmpeg_path,
-                use_gpu=settings.use_gpu,
-                hw_encoder=hw_encoder,
-                rotate=settings.rotate,
-                enhance_audio=settings.enhance_audio,
+                use_gpu=settings.use_gpu, hw_encoder=hw_encoder, **common_args,
             )
             gpu_used = (
                 settings.use_gpu
@@ -449,8 +494,7 @@ class ConversionManager:
                 gpu_used = False
                 cmd = media_engine.build_ffmpeg_command(
                     info, settings.mode, tmp_path, settings.ffmpeg_path,
-                    use_gpu=False, hw_encoder="libx264",
-                    rotate=settings.rotate, enhance_audio=settings.enhance_audio,
+                    use_gpu=False, hw_encoder="libx264", **common_args,
                 )
                 ok, err_text = self._run_ffmpeg(job, cmd)
                 if self._cancel.is_set():
@@ -466,7 +510,8 @@ class ConversionManager:
             if settings.verify_output:
                 self._set_status(job, STATUS_VERIFYING, "Çıktı doğrulanıyor…")
                 result = media_engine.verify_output(
-                    tmp_path, info, settings.ffprobe_path, was_copy=job.copy_mode)
+                    tmp_path, info, settings.ffprobe_path, was_copy=job.copy_mode,
+                    rotate=settings.rotate)
                 if not result.ok:
                     detail = "; ".join(result.messages) or "bilinmeyen doğrulama hatası"
                     raise MediaEngineError(f"Çıktı doğrulanamadı: {detail}")
@@ -475,9 +520,7 @@ class ConversionManager:
             # ExifTool aktarımı + doğrulaması
             self._apply_metadata(job, tmp_path, settings)
 
-            # Atomik taşıma: önce .tmp.mp4, sonra nihai .mp4
-            if os.path.exists(job.output_path):
-                os.remove(job.output_path)
+            # Atomik taşıma: önce .tmp.mp4, sonra nihai .mp4 (varsa eskisinin yerine geçer)
             os.replace(tmp_path, job.output_path)
             job.output_size = os.path.getsize(job.output_path)
 
@@ -512,6 +555,64 @@ class ConversionManager:
 
     # ------------------------- metadata ------------------------- #
 
+    def _measure_noise(self, job: Job, info: MediaInfo,
+                       settings: JobSettings) -> Optional[media_engine.NoiseProfile]:
+        """Ses düzeltme açıksa kaynağın gürültü tabanını ölçer ve loga yazar."""
+        level = media_engine.normalize_audio_level(settings.audio_level)
+        if level == "off" or not info.has_audio:
+            return None
+        if settings.mode == "container":
+            self._log("  Not: Kopyalama (remux) modunda ses düzeltme uygulanmaz.", "warn")
+            return None
+        self._set_status(job, STATUS_ANALYZING, "Ses gürültüsü ölçülüyor…")
+        running: List[subprocess.Popen] = []
+
+        def register(proc: subprocess.Popen) -> None:
+            running.append(proc)
+            with self._lock:
+                self._procs.append(proc)  # stop() ölçümü de hemen kesebilsin
+            if self._cancel.is_set():
+                proc.terminate()
+
+        try:
+            noise = media_engine.measure_noise(job.source_path, settings.ffmpeg_path,
+                                               on_start=register)
+        finally:
+            with self._lock:
+                for proc in running:
+                    self._procs.remove(proc)
+        if self._cancel.is_set():
+            return None
+        label = "güçlü" if level == "strong" else "hafif"
+        detail = (f"gürültü tabanı {noise.floor_db:.0f} dB" if noise
+                  else "gürültü tabanı ölçülemedi, otomatik izleme kullanılıyor")
+        self._log(f"  {job.file_name}: ses düzeltme {label} ({detail})")
+        return noise
+
+    @staticmethod
+    def _pick_date(job: Job, settings: JobSettings) -> Optional[md.DateCandidate]:
+        meta = job.source_meta
+        if not meta and job.info is not None:
+            # ExifTool yoksa kapsayıcıdaki gerçek tarih dosya tarihine tercih edilir
+            tags = {str(k).lower(): v for k, v in job.info.tags.items()}
+            meta = {"QuickTime:CreateDate": tags.get("creation_time", ""),
+                    "RIFF:DateTimeOriginal": tags.get("date", "")}
+        return md.pick_date(meta, job.source_path,
+                            md.resolve_timezone(settings.timezone),
+                            use_file_time=settings.use_file_time,
+                            date_source=settings.date_source,
+                            duration_sec=job.duration)
+
+    def _date_arguments(self, job: Job, settings: JobSettings) -> Dict[str, object]:
+        """Çözülen tarihi FFmpeg etiketleri için hazırlar (ExifTool olmasa da yazılır)."""
+        candidate = self._pick_date(job, settings)
+        if candidate is None:
+            return {}
+        tz = md.resolve_timezone(settings.timezone)
+        return {"resolved_date": candidate.local_dt,
+                "tz_offset": md.format_offset(tz, candidate.local_dt),
+                "write_date_tag": not settings.exiftool_path}
+
     def _probe_source_metadata(self, job: Job, settings: JobSettings) -> None:
         """Kaynak dosyanın metadata'sını analiz aşamasında okur (tarih rozeti için)."""
         if job.source_meta:
@@ -523,12 +624,7 @@ class ConversionManager:
             except Exception:
                 meta = {}
         job.source_meta = meta
-        tz = md.resolve_timezone(settings.timezone)
-        use_file_time = True if settings.date_source in ("smart", "file") else settings.use_file_time
-        candidate = md.pick_date(meta, job.source_path, tz,
-                                 use_file_time=use_file_time,
-                                 date_source=settings.date_source,
-                                 duration_sec=job.duration)
+        candidate = self._pick_date(job, settings)
         if candidate is not None:
             job.source_has_date = True
             job.date_hint = candidate.local_dt.strftime("%d.%m.%Y %H:%M")
@@ -576,8 +672,10 @@ class ConversionManager:
 
             if settings.verify_output:
                 self._set_status(job, STATUS_VERIFYING, "EXIF doğrulanıyor…")
+                # Aktarım kapalıysa konum/kamera bilgisinin olmaması beklenen sonuçtur
+                expected_meta = res.source_meta if settings.transfer_exif else {}
                 vres = md.verify_metadata(
-                    settings.exiftool_path, res.source_meta, target_path, res.date, tz)
+                    settings.exiftool_path, expected_meta, target_path, res.date, tz)
                 job.verify_result = vres
                 job.exif_badge = md.summarize_verify(vres)
                 if vres.ok:
@@ -607,7 +705,7 @@ class ConversionManager:
 
     def _cleanup_tmp(self, job: Job) -> None:
         if job.output_path:
-            self._remove_file(os.path.splitext(job.output_path)[0] + ".tmp.mp4")
+            self._remove_file(temp_output_path(job.output_path))
 
     @staticmethod
     def _remove_file(path: str) -> None:

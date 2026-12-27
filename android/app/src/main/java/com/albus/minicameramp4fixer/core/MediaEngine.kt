@@ -199,7 +199,8 @@ object MediaEngine {
         metadata: Map<String, String>,
         gpuAvailable: Boolean,
         forceCpu: Boolean = false,
-        maxDurationSec: Int? = null
+        maxDurationSec: Int? = null,
+        noise: NoiseProfile? = null
     ): BuildPlan {
         val mode = settings.mode
         val rotate = normalizeRotate(effectiveRotate)
@@ -216,8 +217,13 @@ object MediaEngine {
         args += listOf("-map", "0:v:0")
         if (info.hasAudio) args += listOf("-map", "0:a:0") else args += "-an"
         // Metadata eşleme: belirteçlerde ASLA "?" yok.
-        args += listOf("-map_metadata", "0", "-map_metadata:s:v", "0:s:v")
-        if (info.hasAudio) args += listOf("-map_metadata:s:a", "0:s:a")
+        // Aktarım kapalıysa kaynaktaki hiçbir etiket (konum dahil) çıktıya geçmez.
+        if (settings.copyMetadata) {
+            args += listOf("-map_metadata", "0", "-map_metadata:s:v", "0:s:v")
+            if (info.hasAudio) args += listOf("-map_metadata:s:a", "0:s:a")
+        } else {
+            args += listOf("-map_metadata", "-1")
+        }
         // "date" anahtarı boş değerle de yazılır: sahte fabrika tarihini (2010-06-29) boşaltmak için.
         metadata.forEach { (key, value) ->
             if (value.isNotBlank() || key == "date") args += listOf("-metadata", "$key=$value")
@@ -273,7 +279,7 @@ object MediaEngine {
         // Ses: -an yukarıda eklendi (sessiz video).
         if (info.hasAudio) {
             val aacAudio = info.audioCodec.equals("aac", ignoreCase = true)
-            val enhanceNow = settings.enhanceAudio && mode != MODE_CONTAINER
+            val enhanceNow = settings.audioLevel != AudioRepair.LEVEL_OFF && mode != MODE_CONTAINER
             val targetRate = if (isStdSampleRate(info.sampleRate)) info.sampleRate else 44100
             val bitrate = if (info.channels <= 1) "128k" else "192k"
             when {
@@ -283,7 +289,7 @@ object MediaEngine {
                 }
                 enhanceNow -> {
                     args += listOf("-c:a", "aac", "-b:a", bitrate)
-                    args += listOf("-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=async=1:first_pts=0")
+                    args += listOf("-af", AudioRepair.filterChain(settings.audioLevel, noise))
                     args += listOf("-ar", targetRate.toString())
                     expectedRate = targetRate
                     enhanceApplied = true

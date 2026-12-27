@@ -179,11 +179,23 @@ class ThemeRegistry:
             alive.append((widget, roles))
             self._apply_roles(widget, roles, palette)
         self._items = alive
+        self._hooks = [hook for hook in self._hooks if self._hook_alive(hook)]
         for hook in list(self._hooks):
             try:
                 hook()
             except Exception:
                 pass
+
+    @staticmethod
+    def _hook_alive(hook: Callable[[], None]) -> bool:
+        """Silinmiş kartların / pencerelerin kancaları listede birikmesin."""
+        owner = getattr(hook, "__self__", None)
+        if not isinstance(owner, tk.Misc):
+            return True
+        try:
+            return bool(owner.winfo_exists())
+        except Exception:
+            return False
 
 
 # --------------------------------------------------------------------------- #
@@ -293,6 +305,9 @@ class ToolBadge(ctk.CTkButton):
             self._text = f"● {self.label} · Hazır" + (f" {short}" if short else "")
         else:
             self._text = f"● {self.label} · Eksik"
+        self._paint()
+
+    def refresh_theme(self) -> None:
         self._paint()
 
     def _paint(self) -> None:
@@ -1136,11 +1151,26 @@ class ToolsDialog(ctk.CTkToplevel):
             except Exception:
                 pass
 
+        # "Eksik Olanları Kur" yalnızca gerçekten eksik olanları indirir
+        missing = set(self._tools.missing_keys())
+        stages = {which}
+        if which == "all":
+            stages = set()
+            if missing & {"ffmpeg", "ffprobe"}:
+                stages.add("ffmpeg")
+            if "exiftool" in missing:
+                stages.add("exiftool")
+            if not stages:
+                self._installing = None
+                self._set_busy(False)
+                self._set_msg("Tüm araçlar zaten kurulu ✔", "success")
+                return
+
         def worker() -> None:
             try:
-                if which in ("ffmpeg", "all"):
+                if "ffmpeg" in stages:
                     self._tools.install_ffmpeg(progress=self._enqueue, cancel=self._cancel)
-                if which in ("exiftool", "all"):
+                if "exiftool" in stages:
                     self._tools.install_exiftool(progress=self._enqueue, cancel=self._cancel)
                 self._queue.put({"kind": "done"})
             except InstallCancelled:
@@ -1161,6 +1191,8 @@ class ToolsDialog(ctk.CTkToplevel):
             pass
         except Exception:
             pass
+        if not self._installing:
+            return  # kurulum bitti; bir sonraki _start döngüyü yeniden başlatır
         try:
             self.after(120, self._poll)
         except Exception:
