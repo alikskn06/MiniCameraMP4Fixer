@@ -21,12 +21,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.albus.minicameramp4fixer.R
 import com.albus.minicameramp4fixer.core.AppState
+import com.albus.minicameramp4fixer.core.CameraImport
+import com.albus.minicameramp4fixer.core.ImportStep
 import com.albus.minicameramp4fixer.core.ConversionSettings
 import com.albus.minicameramp4fixer.core.StorageHelper
 import com.albus.minicameramp4fixer.core.UiMessage
 import com.albus.minicameramp4fixer.ui.theme.isDarkTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private fun lowBatteryInfo(context: Context): Pair<Boolean, Int> {
     return try {
@@ -52,7 +58,18 @@ fun MiniFixerApp(activity: ComponentActivity) {
     var deleteConfirmStage by remember { mutableStateOf(0) }
     var inspectItemId by remember { mutableStateOf<Long?>(null) }
     var showSummary by remember { mutableStateOf(false) }
+    var showImport by rememberSaveable { mutableStateOf(false) }
+    // USB birimi görünmez bağlanabildiği için yayın beklenmez; ekran açıkken kısa aralıkla bakılır.
+    LaunchedEffect(Unit) {
+        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                CameraImport.refresh(context)
+                delay(1500)
+            }
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
     val settings = AppState.settingsState
 
     // Bildirim tıklamasıyla istenen sekmeyi bir kez tüket (ekran döndürmede tekrar zorlamaz).
@@ -61,6 +78,7 @@ fun MiniFixerApp(activity: ComponentActivity) {
         if (requested != null) {
             AppState.consumeRequestedTab()
             tab = requested.coerceIn(0, 2)
+            showImport = false
         }
     }
 
@@ -141,13 +159,17 @@ fun MiniFixerApp(activity: ComponentActivity) {
         }
     }
 
-    fun launchWithPermissions() {
+    fun askNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             // İzin reddedilse de dönüştürme foreground serviste çalışmaya devam eder.
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    fun launchWithPermissions() {
+        askNotificationPermission()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -165,6 +187,8 @@ fun MiniFixerApp(activity: ComponentActivity) {
     val requestStart: () -> Unit = {
         if (!AppState.engineAvailable) {
             showEngineDialog = true
+        } else if (CameraImport.isBusy) {
+            AppState.showMessage(UiMessage(R.string.import_wait))
         } else if (!AppState.isRunning && AppState.hasWork()) {
             if (AppState.settingsState.deleteOriginalAfterVerify) {
                 deleteConfirmStage = 1
@@ -177,8 +201,12 @@ fun MiniFixerApp(activity: ComponentActivity) {
     LaunchedEffect(AppState.snackbar) {
         val message = AppState.snackbar ?: return@LaunchedEffect
         val text = context.getString(message.resId, *message.args.toTypedArray())
+        // Mesaj tüketilince bu etki yeniden başlar; gösterim ayrı işte sürmezse mesaj hemen kapanır.
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(text)
+        }
         AppState.consumeMessage()
-        snackbarHostState.showSnackbar(text)
     }
 
     LaunchedEffect(AppState.summary, AppState.isRunning) {
@@ -226,19 +254,19 @@ fun MiniFixerApp(activity: ComponentActivity) {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(
                     selected = tab == 0,
-                    onClick = { tab = 0 },
+                    onClick = { tab = 0; showImport = false },
                     icon = { Icon(MkIcons.Queue, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_queue)) }
                 )
                 NavigationBarItem(
                     selected = tab == 1,
-                    onClick = { tab = 1 },
+                    onClick = { tab = 1; showImport = false },
                     icon = { Icon(MkIcons.Tune, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_settings)) }
                 )
                 NavigationBarItem(
                     selected = tab == 2,
-                    onClick = { tab = 2 },
+                    onClick = { tab = 2; showImport = false },
                     icon = { Icon(MkIcons.Console, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_log)) }
                 )
@@ -246,10 +274,22 @@ fun MiniFixerApp(activity: ComponentActivity) {
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
+            if (showImport) CameraImportScreen(
+                onClose = {
+                    showImport = false
+                    tab = 0
+                },
+                onStartConversion = requestStart
+            ) else when (tab) {
                 0 -> QueueScreen(
                     onPickVideos = { pickVideosLauncher.launch(arrayOf("video/*", "application/octet-stream")) },
                     onPickFolder = launchSourcePicker,
+                    onImportCamera = {
+                        // Biten eski aktarımın sonucu yeniden açılışta gösterilmez.
+                        if (CameraImport.step == ImportStep.DONE) CameraImport.reset()
+                        askNotificationPermission()
+                        showImport = true
+                    },
                     onShowModeSheet = { if (!AppState.isRunning) showModeSheet = true },
                     onPickOutputFolder = launchOutputPicker,
                     onInspect = { id -> inspectItemId = id },

@@ -1,9 +1,17 @@
 package com.albus.minicameramp4fixer.core
 
-import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 
-/** Kaynak sesin ölçülen gürültü tabanı ve gür bölümlerinin seviyesi (dB). */
-data class NoiseProfile(val floorDb: Double, val loudDb: Double)
+/** Her frekans bandında ölçülen gürültü tabanı ve gür/sakin anların seviye farkı (dB). */
+data class NoiseProfile(val floors: List<Double>, val spread: Double = 60.0) {
+    /** Bütün bantların toplam gürültü seviyesi (günlükte gösterilir). */
+    val floorDb: Double get() = powerSumDb(floors)
+}
+
+/** dB değerlerinin güç toplamı (dB). */
+private fun powerSumDb(levels: List<Double>): Double = 10 * log10(levels.sumOf { 10.0.pow(it / 10) })
 
 /**
  * İsteğe bağlı ses düzeltme (mini kameraların hışırtılı / kısık sesi için).
@@ -22,54 +30,89 @@ object AudioRepair {
     private const val FLOOR_MIN = -80.0 // afftdn "nf" sınırları
     private const val FLOOR_MAX = -20.0
     private const val ALIGN = "aresample=async=1:first_pts=0"
-    private val RMS_LEVEL = Regex("""RMS_level=(-?\d+(?:\.\d+)?)""")
+    private const val HIGHPASS = "highpass=f=100,highpass=f=100"
+    private const val FILTER_BANDS = 15 // afftdn "bn" bant sayısı
+    private const val BAND_LIMIT = 24.0 // afftdn "bn" sınırı (±dB)
+
+    // afftdn bantlarının sınırları (Hz). Mini kamera gürültüsü beyaz değildir: enerjisi
+    // kalın seslerde toplanır, bu yüzden taban her bantta ayrı ölçülür.
+    private val SPLITS = listOf(98, 147, 220, 333, 504, 759, 1141, 1715, 2572, 3868)
+    val NOISE_BANDS = SPLITS.size + 1
+    private val BAND_LEVEL = Regex("""astats\.(\d+)\.RMS_level=(\S+)""")
 
     fun normalizeLevel(value: String?): String = if (value != null && value in LEVELS) value else LEVEL_OFF
 
-    /** Ses seviyelerini 0,1 sn'lik pencerelerle [reportPath] dosyasına yazan FFmpeg argümanları. */
+    /** Sesi bantlara ayırıp her bandın 0,1 sn'lik seviyelerini [report] dosyasına yazan filtre. */
+    fun noiseScanFilter(report: String): String {
+        val labels = (0 until NOISE_BANDS).joinToString("") { "[b$it]" }
+        return "$HIGHPASS,aresample=16000,aformat=channel_layouts=mono," +
+            "acrossover=split=${SPLITS.joinToString(" ")}:order=4th$labels;" +
+            "${labels}amerge=inputs=$NOISE_BANDS,asetnsamples=n=1600," +
+            "astats=metadata=1:reset=1:measure_overall=none:measure_perchannel=RMS_level," +
+            "ametadata=print:file=$report"
+    }
+
     fun noiseScanArgs(inputPath: String, reportPath: String): List<String> = listOf(
         "-y", "-hide_banner", "-nostdin", "-t", NOISE_SCAN_SECONDS.toString(), "-i", inputPath,
-        "-map", "0:a:0", "-vn",
-        "-af", "highpass=f=100,highpass=f=100,aresample=16000,asetnsamples=n=1600," +
-            "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level," +
-            "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=$reportPath",
-        "-f", "null", "-"
+        "-map", "0:a:0", "-vn", "-af", noiseScanFilter(reportPath), "-f", "null", "-"
     )
 
-    fun parseNoiseReport(report: String): NoiseProfile? =
-        profileFromLevels(RMS_LEVEL.findAll(report).map { it.groupValues[1].toDouble() }.toList())
-
-    /** Pencere seviyelerinden gürültü profilini (10. ve 90. yüzdelik) çıkarır. */
-    fun profileFromLevels(levels: List<Double>): NoiseProfile? {
-        val values = levels.filter { it > SILENCE_DB }.sorted()
-        if (values.size < 5) return null
-        return NoiseProfile(floorDb = values[values.size / 10], loudDb = values[values.size * 9 / 10])
+    /** Tarama çıktısından bant başına gürültü tabanını (10. yüzdelik) çıkarır. */
+    fun parseNoiseReport(report: String): NoiseProfile? {
+        val all = mutableListOf<MutableList<Double>>()
+        for (match in BAND_LEVEL.findAll(report)) {
+            val (channel, text) = match.destructured
+            if (channel == "1") all += mutableListOf<Double>()
+            // -inf / nan: bantta hiç ses yok
+            all.lastOrNull()?.add(maxOf(-120.0, text.toDoubleOrNull()?.takeIf { it.isFinite() } ?: -120.0))
+        }
+        val windows = all.filter { it.size == NOISE_BANDS && it.max() > SILENCE_DB }
+        if (windows.size < 5) return null
+        val low = windows.size / 10
+        val totals = windows.map { powerSumDb(it) }.sorted()
+        return NoiseProfile(
+            floors = List(NOISE_BANDS) { band -> windows.map { it[band] }.sorted()[low] },
+            spread = totals[windows.size * 9 / 10] - totals[low]
+        )
     }
 
     private fun denoiseFilter(level: String, noise: NoiseProfile?): String {
         val strong = level == LEVEL_STRONG
-        val reduction = if (strong) 30 else 12
+        val reduction = if (strong) 24 else 12
         // Ölçüm yoksa (ör. komut önizlemesi) FFmpeg'in kendi gürültü izlemesi kullanılır.
         if (noise == null) return "afftdn=nr=$reduction:nf=-40:tn=1"
         // Sürekli sesli kayıtlarda (müzik, dalga) seviye farkı küçüktür; tabanı fark kadar
         // yükseltmek asıl sesin gürültü sanılıp silinmesini önler.
-        val offset = minOf(if (strong) 8.0 else 5.0, maxOf(0.0, noise.loudDb - noise.floorDb))
-        val floor = (noise.floorDb + offset).coerceIn(FLOOR_MIN, FLOOR_MAX)
-        val residual = maxOf(FLOOR_MIN, floor - reduction)
-        return String.format(Locale.US, "afftdn=nr=%d:nf=%.1f:rf=%.1f", reduction, floor, residual)
+        val offset = minOf(if (strong) 6.0 else 3.0, maxOf(0.0, noise.spread))
+        // afftdn bant seviyesini, aynı yoğunluktaki beyaz gürültünün 0-24 kHz toplamı olarak
+        // bekler; bu yüzden önündeki aresample örneklemeyi 48 kHz'e sabitler.
+        val edges = listOf(60) + SPLITS + 8000
+        val measured = noise.floors.mapIndexed { i, value ->
+            value + 10 * log10(24000.0 / (edges[i + 1] - edges[i])) + offset
+        }
+        val levels = measured + List(FILTER_BANDS - measured.size) { measured.last() }
+        // afftdn "bn" değerlerinin ortalamasını kendisi çıkarır; ortalama seviye "nf"dir.
+        val mean = levels.sum() / levels.size
+        val nf = floor(mean + 0.5).coerceIn(FLOOR_MIN, FLOOR_MAX).toInt()
+        val bands = levels.joinToString("|") {
+            floor(it - mean + 0.5).coerceIn(-BAND_LIMIT, BAND_LIMIT).toInt().toString()
+        }
+        return "aresample=48000,afftdn=nr=$reduction:nf=$nf:rf=-80:nt=custom:bn=$bands"
     }
 
     /**
      * Seçilen seviyenin filtre zinciri. afftdn sesi sabit 25 ms geciktirir; asetpts bunu geri
      * alır, sondaki aresample başlangıcı 0'a hizalar (dudak senkronu korunur).
+     * [knockGain]: takırtı anlarını kısan eğri dosyası, yoksa boş.
      */
-    fun filterChain(level: String, noise: NoiseProfile? = null): String {
+    fun filterChain(level: String, noise: NoiseProfile? = null, knockGain: String = ""): String {
         val normalized = normalizeLevel(level)
         if (normalized == LEVEL_OFF) return ALIGN
         val strong = normalized == LEVEL_STRONG
         val filters = mutableListOf<String>()
+        if (knockGain.isNotEmpty()) filters += KnockRepair.repairFilter(knockGain)
         if (strong) filters += "adeclick"
-        filters += if (strong) "highpass=f=100,highpass=f=100" else "highpass=f=80"
+        filters += HIGHPASS
         filters += denoiseFilter(normalized, noise)
         filters += "asetpts=PTS-0.025/TB"
         if (strong) filters += "equalizer=f=2800:t=q:w=0.9:g=3"

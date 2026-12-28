@@ -26,6 +26,7 @@ from core.media_engine import (
     CPU_ONLY_MODES,
     DEFAULT_VIDEO_EXTENSIONS,
     EXTRA_VIDEO_EXTENSIONS,
+    DEFAULT_MODE,
     MODE_ORDER,
     MODES,
 )
@@ -66,7 +67,7 @@ from .audio_preview import AudioPreview
 from .inspector import InspectorWindow
 
 APP_TITLE = "Mini Kamera MP4 Dönüştürücü"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 PARALLEL_OPTIONS: Tuple[Tuple[str, int], ...] = (
     ("1 (Güvenli)", 1),
@@ -373,7 +374,7 @@ class App:
             card, values=[str(MODES[key]["label"]) for key in MODE_ORDER],
             height=34, corner_radius=10, font=font(12), command=self._on_mode_change,
             dynamic_resizing=False)
-        self.mode_menu.set(str(MODES["retro_grain"]["label"]))
+        self.mode_menu.set(str(MODES[DEFAULT_MODE]["label"]))
         self.mode_menu.pack(fill="x", padx=14, pady=(0, 8))
         theme.register(self.mode_menu, **self._option_roles())
         self.mode_desc = ctk.CTkLabel(card, text="", font=font(11), justify="left", anchor="w",
@@ -384,8 +385,6 @@ class App:
                                       anchor="w", wraplength=348)
         self.mode_warn.pack(fill="x", padx=14, pady=(4, 12))
         theme.register(self.mode_warn, text_color="warn")
-
-        self._build_audio_card()
 
         # ---- GPU hızlandırma ---- #
         card = self._panel_card(self.settings_panel, "GPU Hızlandırma")
@@ -405,11 +404,12 @@ class App:
         theme.register(self.gpu_info_label, text_color="text_dim")
         gpu_note = ctk.CTkLabel(
             card,
-            text=("Birebir Retro (x264 -tune grain), kayıpsız (CRF 0) ve remux seçiliyken "
-                  "GPU otomatik kapatılır (CPU / kopyalama kullanılır)."),
+            text=("Adında (GPU) geçen modlarda kullanılır; diğerlerinde kendiliğinden kapanır."),
             font=font(10), justify="left", anchor="w", wraplength=348)
         gpu_note.pack(fill="x", padx=14, pady=(0, 12))
         theme.register(gpu_note, text_color="text_dim")
+
+        self._build_audio_card()
 
         # ---- Çıktı klasörü ---- #
         card = self._panel_card(self.settings_panel, "Çıktı Klasörü")
@@ -429,22 +429,21 @@ class App:
         btn_reset.pack(side="left", padx=(8, 0))
         theme.register(btn_reset, **_button_roles("neutral"))
 
-        # ---- Saat dilimi ---- #
-        card = self._panel_card(self.settings_panel, "Saat Dilimi")
-        self.tz_menu = ctk.CTkOptionMenu(
-            card, values=[label for label, _value in md.TIMEZONE_CHOICES],
-            height=34, corner_radius=10, font=font(12), dynamic_resizing=False,
-            command=self._on_date_source_change)
-        self.tz_menu.set(md.TIMEZONE_CHOICES[0][0])
-        self.tz_menu.pack(fill="x", padx=14, pady=(0, 6))
-        theme.register(self.tz_menu, **self._option_roles())
-        tz_note = ctk.CTkLabel(
+        # ---- Döndürme ---- #
+        card = self._panel_card(self.settings_panel, "Döndürme")
+        self.rotate_menu = ctk.CTkOptionMenu(
+            card, values=[label for label, _value in ROTATE_OPTIONS],
+            height=34, corner_radius=10, font=font(12), dynamic_resizing=False)
+        self.rotate_menu.set(ROTATE_OPTIONS[0][0])
+        self.rotate_menu.pack(fill="x", padx=14, pady=(0, 6))
+        theme.register(self.rotate_menu, **self._option_roles())
+        rotate_note = ctk.CTkLabel(
             card,
-            text=("Google Fotoğraflar saat kaymasını önlemek için QuickTime tarihleri UTC, "
-                  "Keys/XMP tarihleri yerel ofsetle yazılır."),
+            text=("Otomatik döndürme yapılmaz. 90/180/270 seçilirse video her zaman "
+                  "yeniden kodlanır."),
             font=font(10), justify="left", anchor="w", wraplength=328)
-        tz_note.pack(fill="x", padx=14, pady=(0, 12))
-        theme.register(tz_note, text_color="text_dim")
+        rotate_note.pack(fill="x", padx=14, pady=(0, 12))
+        theme.register(rotate_note, text_color="text_dim")
 
         # ---- Tarih kaynağı ---- #
         card = self._panel_card(self.settings_panel, "Tarih Kaynağı")
@@ -463,35 +462,22 @@ class App:
         date_note.pack(fill="x", padx=14, pady=(0, 12))
         theme.register(date_note, text_color="text_dim")
 
-        # ---- Döndürme ---- #
-        card = self._panel_card(self.settings_panel, "Döndürme")
-        self.rotate_menu = ctk.CTkOptionMenu(
-            card, values=[label for label, _value in ROTATE_OPTIONS],
-            height=34, corner_radius=10, font=font(12), dynamic_resizing=False)
-        self.rotate_menu.set(ROTATE_OPTIONS[0][0])
-        self.rotate_menu.pack(fill="x", padx=14, pady=(0, 6))
-        theme.register(self.rotate_menu, **self._option_roles())
-        rotate_note = ctk.CTkLabel(
+        # ---- Saat dilimi ---- #
+        card = self._panel_card(self.settings_panel, "Saat Dilimi")
+        self.tz_menu = ctk.CTkOptionMenu(
+            card, values=[label for label, _value in md.TIMEZONE_CHOICES],
+            height=34, corner_radius=10, font=font(12), dynamic_resizing=False,
+            command=self._on_date_source_change)
+        self.tz_menu.set(md.TIMEZONE_CHOICES[0][0])
+        self.tz_menu.pack(fill="x", padx=14, pady=(0, 6))
+        theme.register(self.tz_menu, **self._option_roles())
+        tz_note = ctk.CTkLabel(
             card,
-            text=("Otomatik döndürme yapılmaz. 90/180/270 seçilirse smart modda bile video "
-                  "yeniden kodlanır; kopyalama (remux) modunda uygulanamaz."),
+            text=("Google Fotoğraflar saat kaymasını önlemek için QuickTime tarihleri UTC, "
+                  "Keys/XMP tarihleri yerel ofsetle yazılır."),
             font=font(10), justify="left", anchor="w", wraplength=328)
-        rotate_note.pack(fill="x", padx=14, pady=(0, 12))
-        theme.register(rotate_note, text_color="text_dim")
-
-        # ---- Paralel işlem ---- #
-        card = self._panel_card(self.settings_panel, "Paralel İşlem")
-        self.parallel_menu = ctk.CTkOptionMenu(
-            card, values=[label for label, _value in PARALLEL_OPTIONS],
-            height=34, corner_radius=10, font=font(12), dynamic_resizing=False)
-        self.parallel_menu.set(PARALLEL_OPTIONS[0][0])
-        self.parallel_menu.pack(fill="x", padx=14, pady=(0, 6))
-        theme.register(self.parallel_menu, **self._option_roles())
-        par_note = ctk.CTkLabel(
-            card, text="Varsayılan 1 tüm bilgisayarlarda güvenlidir; güçlü PC'lerde 2 seçilebilir.",
-            font=font(10), justify="left", anchor="w", wraplength=328)
-        par_note.pack(fill="x", padx=14, pady=(0, 12))
-        theme.register(par_note, text_color="text_dim")
+        tz_note.pack(fill="x", padx=14, pady=(0, 12))
+        theme.register(tz_note, text_color="text_dim")
 
         # ---- Seçenekler (switch'ler) ---- #
         card = self._panel_card(self.settings_panel, "Seçenekler")
@@ -530,6 +516,20 @@ class App:
         theme.register(tz_note, text_color="text_dim")
         spacer = ctk.CTkFrame(card, fg_color="transparent", height=8)
         spacer.pack(fill="x")
+
+        # ---- Paralel işlem ---- #
+        card = self._panel_card(self.settings_panel, "Paralel İşlem")
+        self.parallel_menu = ctk.CTkOptionMenu(
+            card, values=[label for label, _value in PARALLEL_OPTIONS],
+            height=34, corner_radius=10, font=font(12), dynamic_resizing=False)
+        self.parallel_menu.set(PARALLEL_OPTIONS[0][0])
+        self.parallel_menu.pack(fill="x", padx=14, pady=(0, 6))
+        theme.register(self.parallel_menu, **self._option_roles())
+        par_note = ctk.CTkLabel(
+            card, text="Varsayılan 1 tüm bilgisayarlarda güvenlidir; güçlü PC'lerde 2 seçilebilir.",
+            font=font(10), justify="left", anchor="w", wraplength=328)
+        par_note.pack(fill="x", padx=14, pady=(0, 12))
+        theme.register(par_note, text_color="text_dim")
 
         # ---- Kuyruk bitince ---- #
         card = self._panel_card(self.settings_panel, "Kuyruk Bitince")
@@ -1057,7 +1057,7 @@ class App:
         self._sync_gpu_control_state()
 
     def _refresh_mode_text(self) -> None:
-        mode = MODES.get(self._mode_key(), MODES["retro_grain"])
+        mode = MODES.get(self._mode_key(), MODES[DEFAULT_MODE])
         try:
             self.mode_desc.configure(text=str(mode.get("description") or ""))
             warning = mode.get("warning")
@@ -1070,7 +1070,7 @@ class App:
         for key in MODE_ORDER:
             if str(MODES[key]["label"]) == label:
                 return key
-        return "retro_grain"
+        return DEFAULT_MODE
 
     # ------------------------- GPU anahtarı kilidi (mod bazlı) ------------------------- #
 
@@ -1084,12 +1084,8 @@ class App:
     def _gpu_lock_reason(self, mode_key: str) -> str:
         """CPU'ya özel modlarda GPU switch'i altında gösterilecek sebep metni."""
         if mode_key == "retro_grain":
-            return ("Bu mod yalnızca CPU (x264 -tune grain) kullanır — "
-                    "GPU otomatik kapalı.")
-        if mode_key == "lossless":
-            return ("Matematiksel kayıpsız mod yalnızca CPU (x264 CRF 0) kullanır — "
-                    "GPU otomatik kapalı.")
-        return "Sadece kapsayıcı değiştirilir — GPU kullanılmaz."
+            return "Retro yalnızca CPU ile çalışır — GPU kapalı."
+        return "Kayıpsız Arşiv yalnızca CPU ile çalışır — GPU kapalı."
 
     def _sync_gpu_control_state(self) -> None:
         """Seçili moda göre GPU switch'ini kilitler / kullanıcı tercihini geri yükler."""
@@ -1220,7 +1216,7 @@ class App:
 
     def _collect_settings(self) -> JobSettings:
         mode_key = self._mode_key()
-        # CPU'ya özel modlarda (retro_grain, lossless, remux/container) işçiye her zaman
+        # CPU'ya özel modlarda (retro_grain, lossless) işçiye her zaman
         # use_gpu=False gider; diğerlerinde kullanıcının gerçek GPU tercihi kullanılır.
         use_gpu = False if mode_key in CPU_ONLY_MODES else bool(self._gpu_user_pref)
         return JobSettings(

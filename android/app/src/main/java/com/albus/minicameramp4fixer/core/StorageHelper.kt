@@ -118,6 +118,13 @@ object StorageHelper {
         return mime.startsWith("video/", ignoreCase = true)
     }
 
+    /** Aynı dosya, dosya seçiciden de klasör taramasından da gelse aynı anahtarı verir. */
+    fun sourceKey(uri: Uri): String = try {
+        "${uri.authority}|${DocumentsContract.getDocumentId(uri)}"
+    } catch (_: Exception) {
+        uri.toString()
+    }
+
     /** OpenDocument / ACTION_SEND ile gelen URI'leri çözer; uygun olmayanları atlar. */
     fun resolvePickedVideos(context: Context, uris: List<Uri>, includeExtraExts: Boolean): List<FoundVideo> {
         val result = mutableListOf<FoundVideo>()
@@ -950,14 +957,19 @@ object StorageHelper {
      *  - önbellek: girdi kopyası + geçici çıktı için %20 pay + 50 MB
      *  - özel çıktı klasörü seçiliyse o birimin boş alanı (bilinebiliyorsa) + FAT32 4 GB uyarısı
      */
-    fun checkFreeSpace(context: Context, totalInputBytes: Long, outputTreeUri: String? = null): SpaceCheck {
-        val cacheNeeded = (totalInputBytes * 1.2).toLong() + 50L * 1024L * 1024L
+    fun checkFreeSpace(
+        context: Context,
+        totalInputBytes: Long,
+        outputTreeUri: String? = null,
+        outputFactor: Long = 1L
+    ): SpaceCheck {
+        val cacheNeeded = (totalInputBytes * (0.2 + outputFactor)).toLong() + 50L * 1024L * 1024L
         val cacheAvailable = try {
             context.cacheDir.usableSpace
         } catch (_: Exception) {
             0L
         }
-        val outputNeeded = totalInputBytes
+        val outputNeeded = totalInputBytes * outputFactor
         var outputAvailable = -1L
         var fat32Risk = false
         if (!outputTreeUri.isNullOrBlank()) {
@@ -968,7 +980,7 @@ object StorageHelper {
             }
             if (uri != null) {
                 outputAvailable = availableBytesForTree(uri)
-                fat32Risk = !isPrimaryTree(uri) && totalInputBytes > FAT32_MAX_FILE_BYTES
+                fat32Risk = !isPrimaryTree(uri) && outputNeeded > FAT32_MAX_FILE_BYTES
             }
         }
         val cacheOk = cacheAvailable >= cacheNeeded

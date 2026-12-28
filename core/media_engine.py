@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from core import knocks
 
 # --------------------------------------------------------------------------- #
 # Sabitler
@@ -54,110 +57,66 @@ AUDIO_LEVEL_CHOICES: Tuple[Tuple[str, str], ...] = (
 AUDIO_LEVELS: Tuple[str, ...] = tuple(key for _label, key in AUDIO_LEVEL_CHOICES)
 AUDIO_LEVEL_DESCRIPTIONS: Dict[str, str] = {
     "off": "Ses filtrelenmez; kaynaktaki hâliyle aktarılır.",
-    "light": ("Uğultu ve hışırtı hafifçe azaltılır, ses yüksekliği dengelenir. "
+    "light": ("Takırtılar silinir, uğultu ve hışırtı hafifçe azaltılır, ses "
+              "yüksekliği dengelenir. "
               "Doğal tını korunur."),
-    "strong": ("Tıkırtı, uğultu ve hışırtı güçlü biçimde temizlenir, konuşma öne "
+    "strong": ("Takırtı, uğultu ve hışırtı güçlü biçimde temizlenir, konuşma öne "
                "çıkarılır. Müzik ve ortam sesleri bir miktar zayıflayabilir."),
 }
 
 # Dönüştürme modları
-# Not: Varsayılan mod "retro_grain" (Birebir Retro) — açıklamalar "neden bu /
-# neden diğeri" karşılaştırmalı yazılır (arayüzde açılır kutunun altında gösterilir).
+# Yalnızca gerekli üç mod: her yerde açılan yavaş/hızlı seçenek ve kayıpsız arşiv.
+# İlk mod varsayılandır.
 MODES: Dict[str, Dict[str, object]] = {
     "retro_grain": {
-        "label": "Birebir Retro — En Sadık Doku (-tune grain · CPU)",
+        "label": "Retro — Aslına En Yakın (CPU, yavaş)",
         "description": (
-            "Varsayılan: Retro kumlanmayı ve çiğ dokuyu en sadık korur — "
-            "mjpeg → H.264 x264 (-tune grain) CRF 15 / preset slow — Google Fotoğraflar "
-            "dahil her yerde açılır. x264 -tune grain kullandığı için sadece CPU'da "
-            "çalışır (yavaş, dosya .avi'den büyük olabilir). Hızlı isterseniz "
-            "'Orijinal Doku — Hızlı' seçin."
+            "İzlemek ve paylaşmak için (varsayılan). Her yerde açılır; kameranın retro, "
+            "kumlu görüntüsünü korur, aslından farkı gözle görülmez. En yavaş moddur, "
+            "dosya .avi'nin yaklaşık 2 katıdır."
         ),
         "warning": None,
-        "crf": 15,
-        "preset": "slow",
+        "crf": 13,
+        "preset": "fast",
     },
     "retro_fast": {
-        "label": "Orijinal Doku — Hızlı (Yüksek Bitrate · GPU)",
+        "label": "Hızlı Retro — Aslına Çok Yakın (GPU)",
         "description": (
-            "Hızlı alternatif: GPU (NVENC/AMF/QSV) ile düşük sıkıştırma (CQ 14) "
-            "uygular; saniyeler içinde biter ve dosya daha makul kalır. Çok ince "
-            "kumlanmayı Birebir Retro kadar koruyamaz."
+            "Uzun veya çok sayıda video için. Her yerde açılır; Retro'ya çok yakın sonucu "
+            "ekran kartıyla birkaç kat hızlı verir. Dosya .avi'nin yaklaşık 2 katıdır. "
+            "Ekran kartı yoksa CPU kullanılır."
         ),
         "warning": None,
         "crf": 14,
         "preset": "slow",
-    },
-    "smart": {
-        "label": "Akıllı Mod (Önerilen)",
-        "description": (
-            "Dengeli kalite/boyut (H.264 ise kayıpsız kopyalar, değilse yeniden "
-            "kodlar; GPU destekli)."
-        ),
-        "warning": None,
-        "crf": 16,
-        "preset": "slow",
-    },
-    "quality": {
-        "label": "Maksimum Görsel Kalite",
-        "description": (
-            "Yüksek detay, standart sıkıştırma (GPU destekli; kumlanma koruması için "
-            "üstteki iki Retro modunu tercih edin)."
-        ),
-        "warning": None,
-        "crf": 14,
-        "preset": "slow",
-    },
-    "balanced": {
-        "label": "Dengeli Boyut",
-        "description": (
-            "En küçük dosya boyutu ve hızlı arşivleme için (GPU destekli; ince doku "
-            "biraz yumuşayabilir)."
-        ),
-        "warning": None,
-        "crf": 18,
-        "preset": "medium",
     },
     "lossless": {
-        "label": "Matematiksel Kayıpsız (Arşiv)",
+        "label": "Kayıpsız Arşiv — Her Piksel Aynı (CPU)",
         "description": (
-            "Matematiksel kayıpsız arşiv (CRF 0, sadece CPU). UYARI: Google Fotoğraflar "
-            "ve çoğu oynatıcı bu modu açmayabilir."
+            "Orijinal kaliteyi saklamak için. Görüntü bit düzeyinde aynen aktarılır, hiçbir piksel "
+            "değişmez. Dosya çok büyüktür: .avi'nin yaklaşık 6 katı."
         ),
         "warning": (
-            "Google Fotoğraflar ve çoğu oynatıcı bu modu (CRF 0 kayıpsız H.264) "
-            "açmayabilir. Yalnızca arşivleme için önerilir."
+            "Her yerde açılmaz: Google Fotoğraflar, telefonlar ve bazı oynatıcılar "
+            "açmayabilir (VLC açar)."
         ),
         "crf": 0,
-        "preset": "veryslow",
-    },
-    "container": {
-        "label": "Sadece Kapsayıcı Değiştir (-c copy)",
-        "description": (
-            "Yeniden kodlamadan sadece kapsayıcıyı MP4 yapar (GPU kullanılmaz). "
-            "UYARI: MJPEG/XviD videolar Google Fotoğraflar'da yine siyah kalabilir."
-        ),
-        "warning": (
-            "MJPEG veya XviD/DivX video akışları Google Fotoğraflar'da ve bazı "
-            "oynatıcılarda siyah kalabilir. Uyumluluk için Birebir Retro'yu kullanın."
-        ),
-        "crf": None,
-        "preset": None,
+        # Kayıpsızda ön ayar yalnızca hızı ve boyutu değiştirir, pikseller hep aynıdır.
+        "preset": "superfast",
     },
 }
 
-MODE_ORDER: Tuple[str, ...] = (
-    "retro_grain", "retro_fast", "smart", "quality", "balanced", "lossless", "container",
-)
+MODE_ORDER: Tuple[str, ...] = ("retro_grain", "retro_fast", "lossless")
+DEFAULT_MODE = MODE_ORDER[0]
+
+# Kayıpsız çıktı piksel başına yaklaşık bu kadar bayt tutar (kumlu gerçek kayıtlarda ölçüldü)
+_LOSSLESS_BYTES_PER_PIXEL = 0.35
 
 # GPU ile yeniden kodlamaya izin verilen modlar
-# (remux/container, lossless CRF 0, retro_grain (-tune grain) ve smart kopyalama
-#  GPU kullanmaz)
-GPU_ELIGIBLE_MODES: Tuple[str, ...] = ("retro_fast", "smart", "quality", "balanced")
+GPU_ELIGIBLE_MODES: Tuple[str, ...] = ("retro_fast",)
 
 # Yalnızca CPU (x264) ile çalışan modlar — `use_gpu=True` verilse bile GPU kullanılmaz.
-# "container" dosyadaki gerçek anahtar, "remux" ise onun kısa/eş anlamlı adıdır.
-CPU_ONLY_MODES: Tuple[str, ...] = ("retro_grain", "lossless", "container", "remux")
+CPU_ONLY_MODES: Tuple[str, ...] = ("retro_grain", "lossless")
 
 GPU_ENCODERS: Tuple[str, ...] = ("h264_nvenc", "h264_amf", "h264_qsv")
 
@@ -392,7 +351,7 @@ class MediaInfo:
 
     @property
     def video_copy_safe(self) -> bool:
-        """Akıllı Mod'da yeniden kodlamadan MP4'e kopyalanabilir mi?"""
+        """Yeniden kodlamadan MP4'e kopyalanabilir mi?"""
         return (
             self.video_is_h264
             and (self.pix_fmt or "").lower() == "yuv420p"
@@ -544,7 +503,7 @@ def parse_probe_json(data: dict, path: str = "") -> MediaInfo:
 KNOWN_COLOR_MATRICES: Tuple[str, ...] = ("bt470bg", "smpte170m", "bt709", "bt470m")
 
 # Yeniden kodlamada renk filtresi/etiketi uygulanmayan modlar
-NO_COLOR_SCALE_MODES: Tuple[str, ...] = ("lossless", "container", "remux")
+NO_COLOR_SCALE_MODES: Tuple[str, ...] = ("lossless",)
 
 # Fabrika / sıfırlanmış sahte kamera tarihi (ör. 29.06.2010 00:00:00)
 BOGUS_CAMERA_YEAR_LIMIT = 2018
@@ -752,20 +711,34 @@ NOISE_SCAN_SECONDS = 180
 _NOISE_SILENCE_DB = -85.0       # dijital sessizlik ölçüme katılmaz
 _AFFTDN_FLOOR_MIN = -80.0       # afftdn "nf" sınırları
 _AFFTDN_FLOOR_MAX = -20.0
-_RMS_LEVEL_RE = re.compile(r"RMS_level=(-?\d+(?:\.\d+)?)")
+_AFFTDN_BANDS = 15              # afftdn "bn" bant sayısı
+_AFFTDN_BAND_LIMIT = 24         # afftdn "bn" sınırı (±dB)
+# afftdn bantlarının sınırları (Hz). Mini kamera gürültüsü beyaz değildir: enerjisi
+# kalın seslerde toplanır, bu yüzden taban her bantta ayrı ölçülür.
+_NOISE_SPLITS = (98, 147, 220, 333, 504, 759, 1141, 1715, 2572, 3868)
+NOISE_BANDS = len(_NOISE_SPLITS) + 1
+# Seviye → (ölçülen tabana eklenen dB, en fazla azaltma dB)
+_DENOISE = {"light": (3.0, 12), "strong": (6.0, 24)}
+_AUDIO_HIGHPASS = "highpass=f=100,highpass=f=100"
+_BAND_LEVEL_RE = re.compile(r"astats\.(\d+)\.RMS_level=(\S+)")
 
-_AUDIO_HIGHPASS = {
-    "light": "highpass=f=80",
-    "strong": "highpass=f=100,highpass=f=100",
-}
+
+def _power_sum_db(levels: Sequence[float]) -> float:
+    """dB değerlerinin güç toplamı (dB)."""
+    return 10 * math.log10(sum(10 ** (v / 10) for v in levels))
 
 
 @dataclass(frozen=True)
 class NoiseProfile:
-    """Kaynak sesin ölçülen gürültü tabanı ve gür bölümlerinin seviyesi (dB)."""
+    """Her frekans bandında ölçülen gürültü tabanı (dB)."""
 
-    floor_db: float
-    loud_db: float
+    floors: Tuple[float, ...]
+    spread: float = 60.0  # gür ve sakin anların seviye farkı (dB)
+
+    @property
+    def floor_db(self) -> float:
+        """Bütün bantların toplam gürültü seviyesi (günlükte gösterilir)."""
+        return _power_sum_db(self.floors)
 
 
 def normalize_audio_level(value) -> str:
@@ -776,73 +749,124 @@ def normalize_audio_level(value) -> str:
     return text if text in AUDIO_LEVELS else "off"
 
 
-def noise_profile_from_levels(levels: Sequence[float]) -> Optional[NoiseProfile]:
-    """Pencere RMS değerlerinden gürültü profilini (10. ve 90. yüzdelik) çıkarır."""
-    values = sorted(v for v in levels if v > _NOISE_SILENCE_DB)
-    if len(values) < 5:
+def noise_scan_filter(report: str = "-") -> str:
+    """Sesi bantlara ayırıp her bandın 0,1 sn'lik seviyelerini `report`a yazan filtre."""
+    labels = "".join(f"[b{i}]" for i in range(NOISE_BANDS))
+    splits = " ".join(str(f) for f in _NOISE_SPLITS)
+    return (f"{_AUDIO_HIGHPASS},aresample=16000,aformat=channel_layouts=mono,"
+            f"acrossover=split={splits}:order=4th{labels};"
+            f"{labels}amerge=inputs={NOISE_BANDS},asetnsamples=n=1600,"
+            "astats=metadata=1:reset=1:measure_overall=none:measure_perchannel=RMS_level,"
+            f"ametadata=print:file={report}")
+
+
+def parse_noise_report(report: str) -> Optional[NoiseProfile]:
+    """Tarama çıktısından bant başına gürültü tabanını (10. yüzdelik) çıkarır."""
+    windows: List[List[float]] = []
+    for channel, text in _BAND_LEVEL_RE.findall(report):
+        if channel == "1":
+            windows.append([])
+        try:
+            value = float(text)
+        except ValueError:
+            continue
+        if windows:
+            # -inf / nan: bantta hiç ses yok
+            windows[-1].append(value if value > -120.0 else -120.0)
+    windows = [w for w in windows if len(w) == NOISE_BANDS and max(w) > _NOISE_SILENCE_DB]
+    if len(windows) < 5:
         return None
-    return NoiseProfile(floor_db=values[len(values) // 10],
-                        loud_db=values[len(values) * 9 // 10])
+    low, high = len(windows) // 10, len(windows) * 9 // 10
+    totals = sorted(_power_sum_db(w) for w in windows)
+    return NoiseProfile(floors=tuple(sorted(band)[low] for band in zip(*windows)),
+                        spread=totals[high] - totals[low])
 
 
-def measure_noise(path: str, ffmpeg_path: str = "ffmpeg", timeout: float = 180.0,
-                  on_start: Optional[Callable[[subprocess.Popen], None]] = None,
-                  ) -> Optional[NoiseProfile]:
-    """Kaynağın gürültü tabanını ölçer; ölçülemezse None döner (işlem durmaz).
+def _scan_audio(path: str, filters: str, output: Sequence[str], seconds: Optional[int],
+                ffmpeg_path: str, timeout: float,
+                on_start: Optional[Callable[[subprocess.Popen], None]]) -> Optional[bytes]:
+    """Sesi tarama filtresinden geçirip FFmpeg'in yazdığını döndürür; hatada None.
 
-    `on_start` çalışan FFmpeg sürecini alır; çağıran isterse ölçümü yarıda kesebilir.
+    `on_start` çalışan FFmpeg sürecini alır; çağıran isterse taramayı yarıda kesebilir.
     """
-    cmd = [
-        ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error",
-        "-t", str(NOISE_SCAN_SECONDS), "-i", path, "-map", "0:a:0", "-vn",
-        "-af", ("highpass=f=100,highpass=f=100,aresample=16000,asetnsamples=n=1600,"
-                "astats=metadata=1:reset=1:measure_perchannel=none:"
-                "measure_overall=RMS_level,"
-                "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-"),
-        "-f", "null", "-",
-    ]
+    cmd = [ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error"]
+    if seconds is not None:
+        cmd += ["-t", str(seconds)]
+    cmd += ["-i", path, "-map", "0:a:0", "-vn", "-af", filters, *output, "-"]
     try:
         with popen_hidden(cmd) as proc:
             try:
                 if on_start is not None:
                     on_start(proc)
-                output, _errors = proc.communicate(timeout=timeout)
+                data, _errors = proc.communicate(timeout=timeout)
             except BaseException:
                 proc.kill()
                 raise
     except Exception:
         return None
-    return noise_profile_from_levels(
-        [float(v) for v in _RMS_LEVEL_RE.findall(decode_bytes(output))])
+    return data
+
+
+def measure_noise(path: str, ffmpeg_path: str = "ffmpeg", timeout: float = 180.0,
+                  on_start: Optional[Callable[[subprocess.Popen], None]] = None,
+                  ) -> Optional[NoiseProfile]:
+    """Kaynağın gürültü tabanını ölçer; ölçülemezse None döner (işlem durmaz)."""
+    data = _scan_audio(path, noise_scan_filter(), ["-f", "null"], NOISE_SCAN_SECONDS,
+                       ffmpeg_path, timeout, on_start)
+    return parse_noise_report(decode_bytes(data)) if data else None
+
+
+def scan_knocks(path: str, ffmpeg_path: str = "ffmpeg", timeout: float = 600.0,
+                on_start: Optional[Callable[[subprocess.Popen], None]] = None,
+                ) -> Tuple[List[knocks.Knock], int]:
+    """Bütün kayıttaki takırtıların yerini ve taranan kare sayısını döndürür."""
+    data = _scan_audio(path, knocks.SCAN_FILTER, ["-f", "s16le"], None,
+                       ffmpeg_path, timeout, on_start)
+    levels = knocks.frame_levels(data or b"")
+    return knocks.find_knocks(levels), len(levels)
 
 
 def _denoise_filter(level: str, noise: Optional[NoiseProfile]) -> str:
-    """afftdn filtresi: gürültü tabanı ölçüldüyse sabit, ölçülemediyse izlemeli."""
-    offset, reduction = (8.0, 30) if level == "strong" else (5.0, 12)
+    """afftdn filtresi: ölçüldüyse kaydın kendi gürültü profili, yoksa izlemeli."""
+    offset, reduction = _DENOISE[level]
     if noise is None:
         return f"afftdn=nr={reduction}:nf=-40:tn=1"
-    # Sürekli sesli kayıtlarda (müzik, dalga) seviye farkı küçüktür; tabanı fark
-    # kadar yükseltmek asıl sesin gürültü sanılıp silinmesini önler.
-    offset = min(offset, max(0.0, noise.loud_db - noise.floor_db))
-    floor = max(_AFFTDN_FLOOR_MIN, min(_AFFTDN_FLOOR_MAX, noise.floor_db + offset))
-    residual = max(_AFFTDN_FLOOR_MIN, floor - reduction)
-    return f"afftdn=nr={reduction}:nf={floor:.1f}:rf={residual:.1f}"
+    # Sürekli sesli kayıtlarda (müzik, dalga) seviye farkı küçüktür; tabanı fark kadar
+    # yükseltmek asıl sesin gürültü sanılıp silinmesini önler.
+    offset = min(offset, max(0.0, noise.spread))
+    # afftdn bant seviyesini, aynı yoğunluktaki beyaz gürültünün 0-24 kHz toplamı olarak
+    # bekler; bu yüzden önündeki aresample örneklemeyi 48 kHz'e sabitler.
+    edges = (60,) + _NOISE_SPLITS + (8000,)
+    levels = [value + 10 * math.log10(24000 / (high - low)) + offset
+              for value, low, high in zip(noise.floors, edges, edges[1:])]
+    levels += [levels[-1]] * (_AFFTDN_BANDS - len(levels))
+    # afftdn "bn" değerlerinin ortalamasını kendisi çıkarır; ortalama seviye "nf"dir.
+    mean = sum(levels) / len(levels)
+    floor = int(max(_AFFTDN_FLOOR_MIN, min(_AFFTDN_FLOOR_MAX, math.floor(mean + 0.5))))
+    bands = "|".join(
+        str(int(max(-_AFFTDN_BAND_LIMIT, min(_AFFTDN_BAND_LIMIT, math.floor(v - mean + 0.5)))))
+        for v in levels)
+    return f"aresample=48000,afftdn=nr={reduction}:nf={floor}:rf=-80:nt=custom:bn={bands}"
 
 
-def build_audio_filter(level: str, noise: Optional[NoiseProfile] = None) -> str:
+def build_audio_filter(level: str, noise: Optional[NoiseProfile] = None,
+                       knock_gain: str = "") -> str:
     """Seçilen ses düzeltme seviyesinin filtre zincirini üretir.
 
     afftdn sesi sabit 25 ms geciktirir; `asetpts` bu gecikmeyi geri alır, zincirin
     sonundaki `aresample` da ses başlangıcını 0'a hizalar (dudak senkronu korunur).
+    `knock_gain`: takırtı anlarını kısan eğri dosyası (bkz. knocks.py), yoksa boş.
     """
     level = normalize_audio_level(level)
     if level == "off":
         return "aresample=async=1:first_pts=0"
-    filters = [_AUDIO_HIGHPASS[level], _denoise_filter(level, noise),
+    filters = [_AUDIO_HIGHPASS, _denoise_filter(level, noise),
                "asetpts=PTS-0.025/TB"]
     if level == "strong":
         filters.insert(0, "adeclick")
         filters.append("equalizer=f=2800:t=q:w=0.9:g=3")
+    if knock_gain:
+        filters.insert(0, knocks.repair_filter(knock_gain))
     filters += ["loudnorm=I=-16:TP=-1.5:LRA=11", "aresample=async=1:first_pts=0"]
     return ",".join(filters)
 
@@ -850,18 +874,20 @@ def build_audio_filter(level: str, noise: Optional[NoiseProfile] = None) -> str:
 def build_audio_preview_command(path: str, output_wav: str, level: str,
                                 noise: Optional[NoiseProfile] = None,
                                 start: float = 0.0, seconds: float = 10.0,
-                                ffmpeg_path: str = "ffmpeg") -> List[str]:
+                                ffmpeg_path: str = "ffmpeg",
+                                knock_gain: str = "") -> List[str]:
     """Kısa bir ses örneğini (önce/sonra dinleme) WAV olarak çıkaran komut."""
     return [
         ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error",
         "-ss", f"{max(0.0, start):.3f}", "-t", f"{seconds:g}", "-i", path,
-        "-map", "0:a:0", "-vn", "-af", build_audio_filter(level, noise),
+        "-map", "0:a:0", "-vn", "-af", build_audio_filter(level, noise, knock_gain),
         "-ar", "44100", "-c:a", "pcm_s16le", "-y", output_wav,
     ]
 
 
 def build_audio_arguments(info: MediaInfo, audio_level: str = "off",
-                          noise: Optional[NoiseProfile] = None) -> List[str]:
+                          noise: Optional[NoiseProfile] = None,
+                          knock_gain: str = "") -> List[str]:
     """Ses akışı için FFmpeg argümanlarını üretir.
 
     `audio_level` "light" / "strong" ise AAC zaten olsa bile yeniden kodlanır ve
@@ -880,7 +906,7 @@ def build_audio_arguments(info: MediaInfo, audio_level: str = "off",
             args += ["-ar", str(int(info.audio_sample_rate))]
         else:
             args += ["-ar", "44100"]
-        args += ["-af", build_audio_filter(level, noise)]
+        args += ["-af", build_audio_filter(level, noise, knock_gain)]
         return args
 
     if info.audio_is_mp4_safe:
@@ -897,15 +923,12 @@ def build_audio_arguments(info: MediaInfo, audio_level: str = "off",
 def is_video_copy_mode(info: MediaInfo, mode_key: str, rotate: int = 0) -> bool:
     """Seçilen modda video yeniden kodlanmayacak mı?
 
-    * `container` (remux) her zaman kopyalar.
-    * `smart`, `retro_grain` ve `retro_fast`: kaynak zaten H.264 + yuv420p + çift
+    * Kaynak zaten H.264 + yuv420p + çift
       boyutluysa ve döndürme (rotate) 0 ise kopyalar (can_copy_video).
     * Döndürme (rotate != 0) seçiliyse kopyalama devre dışı bırakılır ki her
       oynatıcıda kesin doğru açılsın.
     """
-    if mode_key == "container" or mode_key == "remux":
-        return True
-    if mode_key in ("smart", "retro_grain", "retro_fast") and info.video_copy_safe:
+    if mode_key in MODES and info.video_copy_safe:
         try:
             rot = int(rotate or 0)
         except (TypeError, ValueError):
@@ -914,35 +937,33 @@ def is_video_copy_mode(info: MediaInfo, mode_key: str, rotate: int = 0) -> bool:
     return False
 
 
-def _gpu_video_arguments(encoder: str, mode_key: str) -> List[str]:
-    """GPU kodlayıcı için kalite seviyesine uygun argümanları üretir (ASLA -crf)."""
-    level = {"quality": "high", "smart": "smart", "balanced": "balanced",
-             "retro_fast": "retro_fast"}.get(mode_key, "smart")
+def estimate_output_bytes(info: MediaInfo, mode_key: str, rotate: int = 0) -> int:
+    """Kayıpsız çıktının yaklaşık boyutu; diğer modlarda 0 (kaynakla aynı mertebede)."""
+    if mode_key != "lossless" or is_video_copy_mode(info, mode_key, rotate):
+        return 0
+    frames = (info.duration or 0.0) * (info.fps or 30.0)
+    return int(info.width * info.height * frames * _LOSSLESS_BYTES_PER_PIXEL)
+
+
+def _gpu_video_arguments(encoder: str) -> List[str]:
+    """GPU kodlayıcı için sabit kalite (QP 14) argümanlarını üretir (ASLA -crf)."""
     if encoder == "h264_nvenc":
-        preset, cq = {"high": ("p6", 16), "smart": ("p5", 18), "balanced": ("p4", 21),
-                      "retro_fast": ("p6", 14)}[level]
         return [
             "-c:v", "h264_nvenc",
-            "-preset", preset, "-rc", "vbr", "-cq", str(cq), "-b:v", "0",
+            "-preset", "p6", "-rc", "constqp", "-qp", "14",
             "-profile:v", "high", "-pix_fmt", "yuv420p",
         ]
     if encoder == "h264_amf":
-        quality, qp = {"high": ("quality", 16), "smart": ("quality", 18),
-                       "balanced": ("balanced", 21),
-                       "retro_fast": ("quality", 14)}[level]
         return [
             "-c:v", "h264_amf",
-            "-quality", quality, "-rc", "cqp",
-            "-qp_i", str(qp), "-qp_p", str(qp), "-qp_b", str(qp),
+            "-quality", "quality", "-rc", "cqp",
+            "-qp_i", "14", "-qp_p", "14", "-qp_b", "14",
             "-profile:v", "high", "-pix_fmt", "yuv420p",
         ]
     if encoder == "h264_qsv":
-        preset, gq = {"high": ("slow", 16), "smart": ("medium", 18),
-                      "balanced": ("faster", 21),
-                      "retro_fast": ("slow", 14)}[level]
         return [
             "-c:v", "h264_qsv",
-            "-preset", preset, "-global_quality", str(gq), "-look_ahead", "0",
+            "-preset", "slow", "-global_quality", "14", "-look_ahead", "0",
             "-profile:v", "high", "-pix_fmt", "nv12",
         ]
     return []
@@ -954,6 +975,7 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
                          use_gpu: bool = True, hw_encoder: str = "libx264",
                          rotate: int = 0, audio_level: str = "off",
                          noise: Optional[NoiseProfile] = None,
+                         knock_gain: str = "",
                          resolved_date: Optional[dt.datetime] = None,
                          tz_offset: str = "+00:00",
                          copy_metadata: bool = True,
@@ -961,14 +983,10 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
                          write_date_tag: bool = True) -> List[str]:
     """Dönüştürme için FFmpeg komutunu (argüman listesi) üretir.
 
-    * `use_gpu` / `hw_encoder`: yalnızca yeniden kodlama gereken smart,
-      quality (high), balanced ve retro_fast modlarında GPU kullanılır;
-      remux/container, lossless (CRF 0), retro_grain (x264 -tune grain) ve
-      smart/retro copy CPU/kopya kalır.
-    * `CPU_ONLY_MODES` içindeki modlarda (`retro_grain`, `lossless`, `container`,
-      `remux`) `use_gpu=True` verilse bile GPU güvenle devre dışı bırakılır.
+    * `use_gpu` / `hw_encoder`: yalnızca `retro_fast` yeniden kodlarken GPU kullanılır;
+      `CPU_ONLY_MODES` içindeki modlarda `use_gpu=True` verilse bile devre dışıdır.
     * `rotate`: 0/90/180/270 — 0 ise döndürme filtresi eklenmez.
-    * `audio_level`: "light" / "strong" ise (container hariç) ses düzeltilip AAC'ye
+    * `audio_level`: "light" / "strong" ise ses düzeltilip AAC'ye
       yeniden kodlanır; `noise` ölçülen gürültü tabanıdır (bkz. `measure_noise`).
     * `resolved_date` / `tz_offset`: çözülen yerel tarih (+ ofset). Verilirse
       `date=yyyy-MM-dd` ve tek temiz `creation_time` (yyyy-MM-ddTHH:mm:ss.000000Z) yazılır.
@@ -983,7 +1001,7 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
     if not info.has_video:
         raise MediaEngineError("Kaynak dosyada video akışı bulunamadı.")
 
-    # CPU'ya özel modlarda (Birebir Retro, kayıpsız, remux) GPU asla kullanılmaz.
+    # CPU'ya özel modlarda (Retro, Kayıpsız Arşiv) GPU asla kullanılmaz.
     if mode_key in CPU_ONLY_MODES:
         use_gpu = False
 
@@ -1031,16 +1049,14 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
         and hw_encoder in GPU_ENCODERS
         and mode_key in GPU_ELIGIBLE_MODES
     )
-    # Ses düzeltme remux (container) modunda uygulanmaz
-    level = "off" if mode_key == "container" else normalize_audio_level(audio_level)
-    audio_args = build_audio_arguments(info, level, noise)
+    audio_args = build_audio_arguments(info, normalize_audio_level(audio_level), noise, knock_gain)
     gop = compute_gop(info)
 
     if video_copy:
         cmd += ["-c:v", "copy"]
         cmd += audio_args
     elif gpu_active:
-        cmd += _gpu_video_arguments(hw_encoder, mode_key)
+        cmd += _gpu_video_arguments(hw_encoder)
         cmd += ["-g", str(gop)]
         filters = build_video_filters(info, mode_key, rot)
         if filters:
@@ -1074,7 +1090,7 @@ def build_ffmpeg_command(info: MediaInfo, mode_key: str, output_path: str,
         cmd += ["-fps_mode", "vfr"]
 
     # Hedef renk etiketleri: TV aralığı + hedef matris (>=720p bt709, altı smpte170m).
-    # Kopya/kayıpsız/kapsayıcı modlarda uygulanmaz.
+    # Kopyada ve kayıpsız modda uygulanmaz.
     if not video_copy and mode_key not in NO_COLOR_SCALE_MODES:
         cmd += _color_tag_arguments(info)
 

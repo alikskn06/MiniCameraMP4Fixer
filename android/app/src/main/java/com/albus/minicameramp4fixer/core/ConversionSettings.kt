@@ -44,11 +44,16 @@ data class ConversionSettings(
     companion object {
         const val MODE_RETRO_GRAIN = "retro_grain"
         const val MODE_RETRO_FAST = "retro_fast"
-        const val MODE_SMART = "smart"
-        const val MODE_QUALITY = "quality"
-        const val MODE_BALANCED = "balanced"
         const val MODE_LOSSLESS = "lossless"
-        const val MODE_CONTAINER = "container"
+
+        /** Kaldırılan modların kayıtlı kimlikleri: GPU'lu olanlar Hızlı Retro'ya geçer. */
+        private val REMOVED_GPU_MODES = setOf("smart", "quality", "balanced")
+
+        fun normalizeMode(value: String?): String = when (value) {
+            MODE_RETRO_GRAIN, MODE_RETRO_FAST, MODE_LOSSLESS -> value
+            in REMOVED_GPU_MODES -> MODE_RETRO_FAST
+            else -> MODE_RETRO_GRAIN
+        }
 
         const val DATE_SMART = "smart"
         const val DATE_FILE = "file"
@@ -143,8 +148,7 @@ object SettingsStore {
         val p = prefs(context)
         val defaults = ConversionSettings()
         val gpuPref = p.getBoolean(KEY_GPU_PREF, defaults.gpuUserPref)
-        val mode = p.getString(KEY_MODE, defaults.mode) ?: defaults.mode
-        val safeMode = if (mode in MediaEngine.ALL_MODES) mode else defaults.mode
+        val safeMode = ConversionSettings.normalizeMode(p.getString(KEY_MODE, null))
         // Geriye dönük göç: eski "skipExisting" tercihi okunur (true -> skip, false -> rename).
         val conflictPolicy = ConversionSettings.normalizeConflictPolicy(
             p.getString(KEY_CONFLICT_POLICY, null) ?: when {

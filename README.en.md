@@ -2,7 +2,7 @@
 
 [Türkçe](README.md) · **English**
 
-**v1.1.0** · Portable Windows desktop app *(Turkish UI)* and offline bilingual Android companion app *(TR/EN)* that convert mini / retro camera **.avi** videos (MJPEG/XviD + PCM/ADPCM) into universally playable **MP4 (H.264 + AAC)** while preserving grain, EXIF/GPS metadata, and timestamps.
+**v1.2.0** · Portable Windows desktop app *(Turkish UI)* and offline bilingual Android companion app *(TR/EN)* that convert mini / retro camera **.avi** videos (MJPEG/XviD + PCM/ADPCM) into universally playable **MP4 (H.264 + AAC)** while preserving grain, EXIF/GPS metadata, and timestamps.
 
 > **Problem:** Full-range (`yuvj420p`) `.avi` files often play with black video or fail to upload in Google Photos, browsers, and Windows Media Player. This tool outputs standard `H.264 + yuv420p (TV) + AAC` MP4 without cropping or downscaling.
 
@@ -20,13 +20,11 @@
 
 | Mode (UI label) | Summary | GPU |
 | --- | --- | --- |
-| **Birebir Retro (-tune grain · CPU)** *(default)* | Best retro grain retention (`libx264` CRF 15, `slow`, High, `yuv420p`, `tv`; copies compatible H.264) | No |
-| **Orijinal Doku — Hızlı (GPU)** | NVENC/AMF/QSV (cq/qp 14); `libx264` CRF 14 fallback; copies compatible H.264 | Yes |
-| **Akıllı Mod (Smart)** | Stream-copies H.264 + `yuv420p` + even dims; else CRF 16, `slow` | Re-encode only |
-| **Maksimum Görsel Kalite (Max Quality)** | Always re-encodes (CRF 14, `slow`) | Yes |
-| **Dengeli Boyut (Balanced Size)** | Always re-encodes (CRF 18, `medium`) | Yes |
-| **Matematiksel Kayıpsız (Lossless Archive)** | `libx264` CRF 0, `veryslow` (may not play in Google Photos / some players) | No |
-| **Sadece Kapsayıcı Değiştir (-c copy)** | Copies video stream untouched (MJPEG/XviD may stay black in Google Photos) | No |
+| **Retro (Closest to the original)** *(default)* | Plays everywhere, keeps the grain (`libx264` CRF 13, `fast`, `-tune grain`, High, `yuv420p`, `tv`); files ~2x | No |
+| **Hızlı Retro (Fast Retro)** | Plays everywhere, several times faster: NVENC/AMF/QSV (qp 14); `libx264` CRF 14 without a GPU | Yes |
+| **Kayıpsız Arşiv (Lossless Archive)** | Bit-exact picture (`libx264` CRF 0); files ~6x, may not open in Google Photos / some players | No |
+
+> Videos that are already compatible H.264 are copied without re-encoding in all three modes.
 
 *Audio:* AAC (plus MP3 on Windows) is copied; other codecs convert to AAC (128k mono, 192k stereo+; 32000/44100/48000 Hz preserved, else 44100 Hz).
 
@@ -36,9 +34,9 @@
 | --- | --- | --- |
 | **Off** (*Kapalı*, default) | Leaves the audio alone | The audio is already fine |
 | **Light** (*Hafif*) | Slightly reduces hum and hiss, evens out the volume (`highpass` + `afftdn` + `loudnorm`) | Natural ambience matters |
-| **Strong** (*Güçlü*) | Removes clicks, cleans noise strongly, brings speech forward (`adeclick` + `highpass` + `afftdn` + `equalizer` + `loudnorm`) | Speech is buried in hiss; music and ambience may get weaker |
+| **Strong** (*Güçlü*) | Removes knocks and clicks, cleans noise strongly, brings speech forward (`adeclick` + `highpass` + `afftdn` + `equalizer` + `loudnorm`) | Speech is buried in hiss; music and ambience may get weaker |
 
-The noise level of each video is measured first and the cleanup is tuned to it. When repair is on, AAC audio is re-encoded too. It is not applied in container-only mode or to silent videos.
+The noise of each video is measured first in 11 frequency bands and the cleanup is tuned to it. Knocks from touching the camera are located one by one and only those few milliseconds are turned down. When repair is on, AAC audio is re-encoded too. It is not applied to silent videos.
 
 ## Quick start (Windows)
 
@@ -48,9 +46,10 @@ The noise level of each video is measured first and the cleanup is tuned to it. 
 
 ## Android app (`android/`)
 
-Offline Kotlin + Jetpack Compose (Material 3, `minSdk 26`, `com.albus.minicameramp4fixer`, TR/EN) companion app sharing the same 7-mode engine and color/date logic (install APK from **Releases**):
+Offline Kotlin + Jetpack Compose (Material 3, `minSdk 26`, `com.albus.minicameramp4fixer`, TR/EN) companion app sharing the same 3-mode engine and color/date logic (install APK from **Releases**):
 
 - **Engine & metadata:** Uses `h264_mediacodec` for GPU mode (+ one-time `libx264` fallback) and FFprobe + a Kotlin RIFF/AVI reader instead of ExifTool.
+- **Import from Camera:** Lists the camera connected over USB, finds its `DCIM` folder and asks for confirmation, copies all videos and photos to a folder you choose and verifies them with SHA-256. Optional: queue the videos, convert right away, delete from the camera once everything is verified (off by default), and open the system safe-removal page.
 - **Features:** `Queue / Settings / Log` tabs, `Movies/MiniKameraMP4/` or custom SAF/SD card output, Share from Gallery, `± hours` / manual date picker, FFmpeg command preview + 5s test, sequential renaming (`_1`, `_2`...), foreground service (API 35 `onTimeout`), and optional delete-original-after-verify.
 - **Build:** Open `android/` in Android Studio, place the [ffmpegkit-maintained/ffmpeg](https://github.com/ffmpegkit-maintained/ffmpeg) `full-gpl` `.aar` (`arm64-v8a` + `x86_64`) into `android/app/libs/`, sync Gradle (`smart-exception-java:0.2.1` resolves from Maven Central), and build the APK. Without the AAR, the engine stays safely disabled instead of crashing.
 
@@ -77,7 +76,7 @@ python tests\test_command.py
 | SmartScreen warning | Normal for unsigned EXEs: **More info → Run anyway** |
 | Missing tools / blocked download | Click the top-bar badge, or extract `ffmpeg.exe`/`ffprobe.exe` → `tools\ffmpeg\` and `exiftool.exe` + `exiftool_files\` → `tools\exiftool\` ([FFmpeg](https://www.gyan.dev/ffmpeg/builds/), [ExifTool](https://exiftool.org)) |
 | Wrong / 2010 dates | Keep date source on **Akıllı**, select your timezone, and leave the TZ fix enabled |
-| Slow encode / large files | Switch to **Orijinal Doku (GPU)** or **Dengeli Boyut** |
+| Slow encode / large files | Switch to **Hızlı Retro (GPU)** |
 
 ## License
 

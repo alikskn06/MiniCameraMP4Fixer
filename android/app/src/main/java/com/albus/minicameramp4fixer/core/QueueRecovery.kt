@@ -2,7 +2,9 @@ package com.albus.minicameramp4fixer.core
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -80,16 +82,21 @@ object QueueRecovery {
         return out
     }
 
-    fun clear(context: Context) {
-        try {
-            prefs(context).edit().remove(KEY_QUEUE_JSON).apply()
+    /** Uygulamanın kendi kopyaladığı video (Kameradan Aktar) izin gerektirmez. */
+    private fun isOwnMedia(context: Context, uri: Uri): Boolean {
+        if (uri.scheme == "file") return true
+        if (uri.authority != MediaStore.AUTHORITY || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME), null, null, null)
+                ?.use { it.moveToFirst() && it.getString(0) == context.packageName } == true
         } catch (_: Exception) {
-            // yoksay
+            false
         }
     }
 
     /** URI için kalıcı okuma izni var mı? (ağaç izni altındaki alt belgeler dahil) */
     private fun hasPersistedAccess(context: Context, uri: Uri): Boolean {
+        if (isOwnMedia(context, uri)) return true
         val perms = try {
             context.contentResolver.persistedUriPermissions
         } catch (_: Exception) {

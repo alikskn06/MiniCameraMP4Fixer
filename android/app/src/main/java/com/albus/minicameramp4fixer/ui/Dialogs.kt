@@ -490,6 +490,28 @@ private fun SummaryStat(labelRes: Int, count: Int, modifier: Modifier = Modifier
     }
 }
 
+/** "Toplam: 31 MB → 49 MB (+%59)"; yüzde biçimi dile göre (TR "-%18", EN "-18%"). */
+@Composable
+fun totalSizeText(summary: ConversionSummary): String {
+    val context = LocalContext.current
+    val deltaPercent: Int = if (summary.sourceBytes > 0) {
+        (((summary.outputBytes - summary.sourceBytes).toDouble() / summary.sourceBytes.toDouble()) * 100.0).toInt()
+    } else {
+        0
+    }
+    val deltaText: String = when {
+        deltaPercent > 0 -> stringResource(R.string.summary_size_delta_plus, deltaPercent)
+        deltaPercent < 0 -> stringResource(R.string.summary_size_delta_minus, -deltaPercent)
+        else -> stringResource(R.string.summary_size_delta_zero)
+    }
+    return stringResource(
+        R.string.summary_total_size,
+        formatBytes(context, summary.sourceBytes),
+        formatBytes(context, summary.outputBytes),
+        deltaText
+    )
+}
+
 @Composable
 fun CompletionSummaryDialog(
     summary: ConversionSummary,
@@ -498,17 +520,6 @@ fun CompletionSummaryDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val deltaPercent: Int = if (summary.sourceBytes > 0) {
-        (((summary.outputBytes - summary.sourceBytes).toDouble() / summary.sourceBytes.toDouble()) * 100.0).toInt()
-    } else {
-        0
-    }
-    // Yüzde biçimi dile göre: TR "-%18" / "+%18", EN "-18%" / "+18%".
-    val deltaText: String = when {
-        deltaPercent > 0 -> stringResource(R.string.summary_size_delta_plus, deltaPercent)
-        deltaPercent < 0 -> stringResource(R.string.summary_size_delta_minus, -deltaPercent)
-        else -> stringResource(R.string.summary_size_delta_zero)
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.summary_title)) },
@@ -521,16 +532,10 @@ fun CompletionSummaryDialog(
                     SummaryStat(R.string.summary_cancelled, summary.cancelled, Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    text = stringResource(
-                        R.string.summary_total_size,
-                        formatBytes(context, summary.sourceBytes),
-                        formatBytes(context, summary.outputBytes),
-                        deltaText
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(4.dp))
+                if (summary.success > 0) {
+                    Text(text = totalSizeText(summary), style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(4.dp))
+                }
                 Text(
                     text = stringResource(R.string.summary_elapsed, MetadataHelper.formatDuration(summary.elapsedMs)),
                     style = MaterialTheme.typography.bodySmall,

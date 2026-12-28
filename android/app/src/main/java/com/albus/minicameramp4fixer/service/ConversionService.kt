@@ -31,6 +31,7 @@ import com.albus.minicameramp4fixer.core.LogLevel
 import com.albus.minicameramp4fixer.core.MediaEngine
 import com.albus.minicameramp4fixer.core.MediaInfo
 import com.albus.minicameramp4fixer.core.MetadataHelper
+import com.albus.minicameramp4fixer.core.KnockRepair
 import com.albus.minicameramp4fixer.core.NoiseProfile
 import com.albus.minicameramp4fixer.core.OutputRef
 import com.albus.minicameramp4fixer.core.PublishOutcome
@@ -364,7 +365,6 @@ class ConversionService : Service() {
                     it.copy(status = ItemStatus.RUNNING, progress = 0f, speedText = "", etaText = "", errorMessage = null)
                 }
                 AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_start_item, item.displayName))
-                sourceBytes += item.sizeBytes
                 val isTestItem = testItemId != null && item.id == testItemId
                 val outcome = processItem(
                     ctx, logCtx, runner, settings, item, reservedNames,
@@ -373,6 +373,7 @@ class ConversionService : Service() {
                 when (outcome.status) {
                     ItemStatus.DONE -> {
                         success++
+                        sourceBytes += item.sizeBytes // yalnız bitenler: karşılaştırma anlamlı kalsın
                         outputBytes += outcome.outputSize
                         outcome.outputRef?.let { outputRefs += it }
                     }
@@ -456,6 +457,7 @@ class ConversionService : Service() {
         val stamp = System.nanoTime()
         val inTemp = File(ctx.cacheDir, "mkf_in_${item.id}_$stamp.${sourceExt(item.displayName)}")
         val outTemp = File(ctx.cacheDir, "mkf_out_${item.id}_$stamp.tmp.mp4")
+        val knockGain = File(ctx.cacheDir, "mkf_knock_${item.id}_$stamp.wav")
         try {
             // Özel çıktı klasörü seçiliyse izin / SD kart kontrolü (çökmeden net hata)
             val treeError = StorageHelper.validateOutputTree(ctx, settings.outputTreeUri)
@@ -534,23 +536,16 @@ class ConversionService : Service() {
                 AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_gpu_unavailable))
             }
             val metadata = MetadataHelper.buildMetadataTags(settings, resolved, source.formatTags)
-            if (settings.mode == ConversionSettings.MODE_CONTAINER && effectiveRotate != 0) {
-                AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_remote_rotate_ignored))
-            }
-            val scan = measureNoise(ctx, logCtx, runner, settings, source, inputPath)
+            val scan = scanAudio(ctx, logCtx, runner, settings, source, inputPath, knockGain)
             if (AppState.cancelRequested || scan.cancelled) return cancelItem(logCtx, item)
             val noise = scan.profile
+            val gainPath = if (knockGain.exists()) knockGain.absolutePath else ""
             var plan = MediaEngine.buildArgs(
                 settings, source, inputPath, outTemp.absolutePath, effectiveRotate, metadata, gpuAvailable, false,
-                maxDurationSec, noise
+                maxDurationSec, noise, gainPath
             )
             if (plan.copyVideo) AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_copy_video))
             if (plan.usedMediacodec) AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_gpu_selected))
-            if (settings.mode == ConversionSettings.MODE_CONTAINER && source.hasAudio &&
-                !source.audioCodec.equals("aac", ignoreCase = true)
-            ) {
-                AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_remux_audio))
-            }
 
             // Çalıştır; MediaCodec hata verirse iptal edilmediyse 1 kez libx264 (CPU) ile yeniden dene
             val expectedDateTag = metadata.containsKey("creation_time")
@@ -560,7 +555,7 @@ class ConversionService : Service() {
                 AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_hw_fallback))
                 plan = MediaEngine.buildArgs(
                     settings, source, inputPath, outTemp.absolutePath, effectiveRotate, metadata, gpuAvailable, true,
-                    maxDurationSec, noise
+                    maxDurationSec, noise, gainPath
                 )
                 runResult = executeFfmpeg(ctx, logCtx, runner, plan, source, item)
             }
@@ -665,6 +660,7 @@ class ConversionService : Service() {
         } finally {
             try {
                 inTemp.delete()
+                knockGain.delete()
             } catch (_: Throwable) {
                 // yoksay
             }
@@ -687,35 +683,50 @@ class ConversionService : Service() {
 
     private class NoiseScan(val profile: NoiseProfile? = null, val cancelled: Boolean = false)
 
-    /** Ses düzeltme açıksa kaynağın gürültü tabanını ölçer; ölçülemezse profil boştur (dönüştürme sürer). */
-    private fun measureNoise(
+    /**
+     * Ses düzeltme açıksa kaynağın gürültü tabanını ve takırtılarını ölçer. Takırtı varsa kısma
+     * eğrisi [knockGain] dosyasına yazılır; ölçülemezse profil boştur (dönüştürme sürer).
+     */
+    private fun scanAudio(
         ctx: Context,
         logCtx: Context,
         runner: FfmpegRunner,
         settings: ConversionSettings,
         source: MediaInfo,
-        inputPath: String
+        inputPath: String,
+        knockGain: File
     ): NoiseScan {
         if (settings.audioLevel == AudioRepair.LEVEL_OFF || !source.hasAudio) return NoiseScan()
-        if (settings.mode == ConversionSettings.MODE_CONTAINER) {
-            AppState.appendLog(LogLevel.WARN, logCtx.getString(R.string.log_audio_level_ignored))
-            return NoiseScan()
-        }
         val report = File(ctx.cacheDir, "mkf_noise_${System.nanoTime()}.txt")
-        val noise = try {
-            val result = runner.run(
-                args = AudioRepair.noiseScanArgs(inputPath, report.absolutePath),
-                durationMs = 0L,
-                onProgress = { _, _, _ -> },
-                onLog = { },
-                isCancelled = { AppState.cancelRequested }
-            )
-            if (result.cancelled) return NoiseScan(cancelled = true)
-            if (report.exists()) AudioRepair.parseNoiseReport(report.readText()) else null
+        val pcm = File(ctx.cacheDir, "mkf_knock_${System.nanoTime()}.pcm")
+        var noise: NoiseProfile? = null
+        var knockCount = 0
+        fun scan(args: List<String>) = runner.run(
+            args = args,
+            durationMs = 0L,
+            onProgress = { _, _, _ -> },
+            onLog = { },
+            isCancelled = { AppState.cancelRequested }
+        )
+        try {
+            if (scan(AudioRepair.noiseScanArgs(inputPath, report.absolutePath)).cancelled) {
+                return NoiseScan(cancelled = true)
+            }
+            if (report.exists()) noise = AudioRepair.parseNoiseReport(report.readText())
+            if (scan(KnockRepair.scanArgs(inputPath, pcm.absolutePath)).cancelled) {
+                return NoiseScan(cancelled = true)
+            }
+            if (pcm.exists()) {
+                val levels = KnockRepair.frameLevels(pcm)
+                val knocks = KnockRepair.findKnocks(levels)
+                if (knocks.isNotEmpty()) KnockRepair.writeGain(knockGain, knocks, levels.size)
+                knockCount = knocks.size
+            }
         } catch (_: Exception) {
-            null
+            knockGain.delete() // yarım eğri kullanılmasın; dönüştürme takırtı temizlemesiz sürer
         } finally {
             report.delete()
+            pcm.delete()
         }
         val level = logCtx.getString(
             if (settings.audioLevel == AudioRepair.LEVEL_STRONG) R.string.audio_level_strong
@@ -723,9 +734,10 @@ class ConversionService : Service() {
         )
         AppState.appendLog(
             LogLevel.INFO,
-            if (noise != null) logCtx.getString(R.string.log_audio_level, level, noise.floorDb.roundToInt())
-            else logCtx.getString(R.string.log_audio_level_unmeasured, level)
+            noise?.let { logCtx.getString(R.string.log_audio_level, level, it.floorDb.roundToInt()) }
+                ?: logCtx.getString(R.string.log_audio_level_unmeasured, level)
         )
+        if (knockCount > 0) AppState.appendLog(LogLevel.INFO, logCtx.getString(R.string.log_knocks_removed, knockCount))
         return NoiseScan(noise)
     }
 

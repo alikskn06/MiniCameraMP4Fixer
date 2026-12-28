@@ -7,9 +7,9 @@ import queue
 import shutil
 import tempfile
 import threading
-from typing import Dict
+from typing import Dict, List, Tuple
 
-from core import media_engine
+from core import knocks, media_engine
 
 PREVIEW_SECONDS = 10.0
 
@@ -28,6 +28,7 @@ class AudioPreview:
         self._active = False
         self._dir = ""
         self._noise: Dict[str, object] = {}
+        self._knocks: Dict[str, Tuple[List[knocks.Knock], int]] = {}
 
     def play(self, path: str, level: str, ffmpeg: str, ffprobe: str) -> None:
         with self._lock:
@@ -83,14 +84,21 @@ class AudioPreview:
                 if path not in self._noise:
                     self._noise[path] = media_engine.measure_noise(path, ffmpeg)
                 noise = self._noise[path]
+                if path not in self._knocks:
+                    self._knocks[path] = media_engine.scan_knocks(path, ffmpeg)
             # Uzun videolarda açılıştaki tutma sesini atlamak için biraz içeriden başla
             start = max(0.0, min(info.duration * 0.2, info.duration - PREVIEW_SECONDS))
             with self._lock:
                 if not self._dir:
                     self._dir = tempfile.mkdtemp(prefix="mkfix_ses_")
             target = os.path.join(self._dir, f"{request}.wav")
+            gain = ""
+            found, frames = self._knocks[path] if level != "off" else ([], 0)
+            if found:
+                gain = os.path.join(self._dir, f"{request}_takirti.wav")
+                knocks.write_gain(gain, found, frames, start)
             proc = media_engine.run_hidden(media_engine.build_audio_preview_command(
-                path, target, level, noise, start, PREVIEW_SECONDS, ffmpeg), timeout=120)
+                path, target, level, noise, start, PREVIEW_SECONDS, ffmpeg, gain), timeout=120)
             if proc.returncode != 0 or not os.path.isfile(target):
                 detail = media_engine.decode_bytes(proc.stderr).strip().splitlines()
                 raise RuntimeError(detail[-1] if detail else "FFmpeg hatası")

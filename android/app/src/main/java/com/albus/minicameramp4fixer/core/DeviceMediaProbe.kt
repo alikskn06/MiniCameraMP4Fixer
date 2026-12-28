@@ -126,6 +126,7 @@ object DeviceMediaProbe {
                 if (info.width > 0 && width <= 0) width = info.width
                 if (info.height > 0 && height <= 0) height = info.height
                 if (info.fps > 0.0 && fps <= 0.0) fps = info.fps
+                if (durationMs <= 0L) durationMs = info.durationMs
                 if (info.audioCodec.isNotBlank()) {
                     audioCodec = info.audioCodec
                     hasAudio = true

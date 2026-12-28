@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.albus.minicameramp4fixer.R
 import com.albus.minicameramp4fixer.core.AppState
 import com.albus.minicameramp4fixer.core.AudioRepair
+import com.albus.minicameramp4fixer.core.CameraImport
 import com.albus.minicameramp4fixer.core.ConversionSettings
 import com.albus.minicameramp4fixer.core.ItemStatus
 import com.albus.minicameramp4fixer.core.MediaEngine
@@ -69,6 +70,7 @@ fun sortLabelRes(sort: QueueSort): Int = when (sort) {
 fun QueueScreen(
     onPickVideos: () -> Unit,
     onPickFolder: () -> Unit,
+    onImportCamera: () -> Unit,
     onShowModeSheet: () -> Unit,
     onPickOutputFolder: () -> Unit,
     onInspect: (Long) -> Unit,
@@ -81,8 +83,7 @@ fun QueueScreen(
     val isRunning = AppState.isRunning
     var showSortDialog by remember { mutableStateOf(false) }
     val sortedQueue = AppState.sortedItems(queue.toList())
-    val queueUris = queue.map { it.uri }
-    val recoverableCount = remember(queueUris) { AppState.recoverableEntries(context).size }
+    val recoverableCount = AppState.recoverable.size
     Column(Modifier.fillMaxSize()) {
         QuickSettingsCard(
             settings = settings,
@@ -91,15 +92,23 @@ fun QueueScreen(
             onShowModeSheet = onShowModeSheet,
             onPickOutputFolder = onPickOutputFolder
         )
+        // Uygulama yeniden açıldığında kuyruk boştur; şerit o durumda da görünmeli.
+        if (recoverableCount > 0 && !isRunning) RecoveryBanner(recoverableCount)
+        val busy = CameraImport.isBusy
+        if (busy) {
+            ImportBanner(stringResource(R.string.import_banner_running, (CameraImport.progress * 100).toInt()), onImportCamera)
+        } else if (!isRunning) {
+            CameraImport.knownCamera?.let { ImportBanner(stringResource(R.string.import_banner_known, it.label), onImportCamera) }
+        }
         if (queue.isEmpty()) {
             EmptyQueue(
                 modifier = Modifier.weight(1f),
                 onPickVideos = onPickVideos,
-                onPickFolder = onPickFolder
+                onPickFolder = onPickFolder,
+                onImportCamera = onImportCamera
             )
         } else {
-            if (recoverableCount > 0) RecoveryBanner(recoverableCount)
-            QueueHeaderRow(onPickVideos = onPickVideos, onShowSort = { if (!isRunning) showSortDialog = true })
+            QueueHeaderRow(onPickVideos = onPickVideos, onImportCamera = onImportCamera, onShowSort = { if (!isRunning) showSortDialog = true })
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp),
@@ -125,6 +134,24 @@ fun QueueScreen(
             },
             onDismiss = { showSortDialog = false }
         )
+    }
+}
+
+/** Tanınan kamera takılıyken ya da aktarım sürerken aktarma ekranına götürür. */
+@Composable
+private fun ImportBanner(text: String, onClick: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clickable(onClick = onClick)
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(MkIcons.Usb, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Icon(MkIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -432,14 +459,19 @@ private fun QuickChoiceChip(
 }
 
 @Composable
-private fun EmptyQueue(modifier: Modifier, onPickVideos: () -> Unit, onPickFolder: () -> Unit) {
+private fun EmptyQueue(
+    modifier: Modifier,
+    onPickVideos: () -> Unit,
+    onPickFolder: () -> Unit,
+    onImportCamera: () -> Unit
+) {
     val context = LocalContext.current
     val lastTreeUri = AppState.settingsState.lastSourceTreeUri
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -447,16 +479,16 @@ private fun EmptyQueue(modifier: Modifier, onPickVideos: () -> Unit, onPickFolde
             imageVector = MkIcons.Film,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(66.dp)
+            modifier = Modifier.size(44.dp)
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(R.string.queue_empty_title),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(12.dp))
         Button(
             onClick = onPickVideos,
             enabled = !AppState.isRunning && !AppState.scanning,
@@ -465,6 +497,16 @@ private fun EmptyQueue(modifier: Modifier, onPickVideos: () -> Unit, onPickFolde
             Icon(MkIcons.Add, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.btn_pick_videos))
+        }
+        Spacer(Modifier.height(10.dp))
+        FilledTonalButton(
+            onClick = onImportCamera,
+            enabled = !AppState.isRunning,
+            modifier = Modifier.fillMaxWidth().height(54.dp)
+        ) {
+            Icon(MkIcons.Usb, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.import_title))
         }
         Spacer(Modifier.height(10.dp))
         FilledTonalButton(
@@ -521,7 +563,7 @@ private fun EmptyQueue(modifier: Modifier, onPickVideos: () -> Unit, onPickFolde
 }
 
 @Composable
-private fun QueueHeaderRow(onPickVideos: () -> Unit, onShowSort: () -> Unit) {
+private fun QueueHeaderRow(onPickVideos: () -> Unit, onImportCamera: () -> Unit, onShowSort: () -> Unit) {
     val context = LocalContext.current
     val queue = AppState.queue
     val totalBytes = queue.sumOf { it.sizeBytes }
@@ -546,6 +588,9 @@ private fun QueueHeaderRow(onPickVideos: () -> Unit, onShowSort: () -> Unit) {
                 imageVector = MkIcons.Sort,
                 contentDescription = stringResource(R.string.setting_queue_sort)
             )
+        }
+        IconButton(onClick = onImportCamera, enabled = !AppState.isRunning) {
+            Icon(MkIcons.Usb, contentDescription = stringResource(R.string.import_title))
         }
         TextButton(onClick = onPickVideos, enabled = !AppState.isRunning) {
             Icon(MkIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))

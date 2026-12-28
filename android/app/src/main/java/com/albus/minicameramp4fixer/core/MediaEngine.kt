@@ -48,28 +48,17 @@ data class ModeMeta(
 object MediaEngine {
     const val MODE_RETRO_GRAIN = ConversionSettings.MODE_RETRO_GRAIN
     const val MODE_RETRO_FAST = ConversionSettings.MODE_RETRO_FAST
-    const val MODE_SMART = ConversionSettings.MODE_SMART
-    const val MODE_QUALITY = ConversionSettings.MODE_QUALITY
-    const val MODE_BALANCED = ConversionSettings.MODE_BALANCED
     const val MODE_LOSSLESS = ConversionSettings.MODE_LOSSLESS
-    const val MODE_CONTAINER = ConversionSettings.MODE_CONTAINER
 
     /** CPU'ya kilitli modlar (GPU kullanılmaz). */
-    val CPU_ONLY_MODES: Set<String> = setOf(MODE_RETRO_GRAIN, MODE_LOSSLESS, MODE_CONTAINER)
+    val CPU_ONLY_MODES: Set<String> = setOf(MODE_RETRO_GRAIN, MODE_LOSSLESS)
 
-    val ALL_MODES: List<String> = listOf(
-        MODE_RETRO_GRAIN, MODE_RETRO_FAST, MODE_SMART, MODE_QUALITY,
-        MODE_BALANCED, MODE_LOSSLESS, MODE_CONTAINER
-    )
+    val ALL_MODES: List<String> = listOf(MODE_RETRO_GRAIN, MODE_RETRO_FAST, MODE_LOSSLESS)
 
     val MODE_METAS: List<ModeMeta> = listOf(
         ModeMeta(MODE_RETRO_GRAIN, R.string.mode_retro_grain_name, R.string.mode_retro_grain_desc, true),
         ModeMeta(MODE_RETRO_FAST, R.string.mode_retro_fast_name, R.string.mode_retro_fast_desc, false),
-        ModeMeta(MODE_SMART, R.string.mode_smart_name, R.string.mode_smart_desc, false),
-        ModeMeta(MODE_QUALITY, R.string.mode_quality_name, R.string.mode_quality_desc, false),
-        ModeMeta(MODE_BALANCED, R.string.mode_balanced_name, R.string.mode_balanced_desc, false),
-        ModeMeta(MODE_LOSSLESS, R.string.mode_lossless_name, R.string.mode_lossless_desc, true),
-        ModeMeta(MODE_CONTAINER, R.string.mode_container_name, R.string.mode_container_desc, true)
+        ModeMeta(MODE_LOSSLESS, R.string.mode_lossless_name, R.string.mode_lossless_desc, true)
     )
 
     private val STD_SAMPLE_RATES = setOf(32000, 44100, 48000)
@@ -152,17 +141,10 @@ object MediaEngine {
     }
 
     /** GPU (MediaCodec) bitrate hedefi: 1080p taban değeri piksel sayısına göre ölçeklenir. */
-    fun targetBitrateKbps(mode: String, width: Int, height: Int): Int {
-        val base = when (mode) {
-            MODE_RETRO_FAST -> 20000.0
-            MODE_QUALITY -> 24000.0
-            MODE_SMART -> 14000.0
-            MODE_BALANCED -> 9000.0
-            else -> 14000.0
-        }
+    fun targetBitrateKbps(width: Int, height: Int): Int {
         val pixels = if (width > 0 && height > 0) width.toLong() * height.toLong() else 1920L * 1080L
         val ratio = pixels.toDouble() / (1920.0 * 1080.0)
-        val kbps = (base * ratio).coerceIn(1500.0, 120000.0)
+        val kbps = (20000.0 * ratio).coerceIn(1500.0, 120000.0)
         return ((kbps + 249.0) / 250.0).toInt() * 250
     }
 
@@ -200,15 +182,12 @@ object MediaEngine {
         gpuAvailable: Boolean,
         forceCpu: Boolean = false,
         maxDurationSec: Int? = null,
-        noise: NoiseProfile? = null
+        noise: NoiseProfile? = null,
+        knockGain: String = ""
     ): BuildPlan {
         val mode = settings.mode
         val rotate = normalizeRotate(effectiveRotate)
-        val container = mode == MODE_CONTAINER
-        val copyVideo = container || (
-            mode in setOf(MODE_RETRO_GRAIN, MODE_RETRO_FAST, MODE_SMART) &&
-                isCopyEligible(info, rotate)
-            )
+        val copyVideo = isCopyEligible(info, rotate)
         val gpuEnabled = !forceCpu && !isCpuOnly(mode) && settings.gpuUserPref && gpuAvailable
         val useMediacodec = !copyVideo && gpuEnabled
 
@@ -248,13 +227,13 @@ object MediaEngine {
         } else {
             val filters = mutableListOf<String>()
             // color_space=gbr / full-range kaynaklarda renk kaymasını önle (lossless hariç).
-            val colorScale = mode != MODE_LOSSLESS && mode != MODE_CONTAINER
+            val colorScale = mode != MODE_LOSSLESS
             if (colorScale) filters += colorScaleFilter(info)
             filters += rotationFilters(rotate)
             filters += "pad=ceil(iw/2)*2:ceil(ih/2)*2"
             args += listOf("-vf", filters.joinToString(","))
             if (useMediacodec) {
-                val kbps = targetBitrateKbps(mode, info.width, info.height)
+                val kbps = targetBitrateKbps(info.width, info.height)
                 args += listOf("-c:v", "h264_mediacodec", "-b:v", "${kbps}k", "-pix_fmt", "yuv420p")
                 expectedCodec = "h264"
                 expectYuv = true
@@ -279,7 +258,7 @@ object MediaEngine {
         // Ses: -an yukarıda eklendi (sessiz video).
         if (info.hasAudio) {
             val aacAudio = info.audioCodec.equals("aac", ignoreCase = true)
-            val enhanceNow = settings.audioLevel != AudioRepair.LEVEL_OFF && mode != MODE_CONTAINER
+            val enhanceNow = settings.audioLevel != AudioRepair.LEVEL_OFF
             val targetRate = if (isStdSampleRate(info.sampleRate)) info.sampleRate else 44100
             val bitrate = if (info.channels <= 1) "128k" else "192k"
             when {
@@ -289,13 +268,13 @@ object MediaEngine {
                 }
                 enhanceNow -> {
                     args += listOf("-c:a", "aac", "-b:a", bitrate)
-                    args += listOf("-af", AudioRepair.filterChain(settings.audioLevel, noise))
+                    args += listOf("-af", AudioRepair.filterChain(settings.audioLevel, noise, knockGain))
                     args += listOf("-ar", targetRate.toString())
                     expectedRate = targetRate
                     enhanceApplied = true
                 }
                 else -> {
-                    // AAC dışı ses veya kapsayıcı dışı yeniden kodlama: AAC'ye çevir.
+                    // AAC dışı ses: AAC'ye çevir.
                     args += listOf("-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", bitrate)
                     args += listOf("-ar", targetRate.toString())
                     expectedRate = targetRate
@@ -414,19 +393,11 @@ object MediaEngine {
 
     /** libx264 argümanları (mod bazlı CRF/preset; lossless'ta ASLA -profile:v high yok). */
     private fun x264Args(mode: String): List<String> {
-        val crf = when (mode) {
-            MODE_RETRO_GRAIN -> "15"
-            MODE_RETRO_FAST -> "14"
-            MODE_SMART -> "16"
-            MODE_QUALITY -> "14"
-            MODE_BALANCED -> "18"
-            MODE_LOSSLESS -> "0"
-            else -> "16"
-        }
-        val preset = when (mode) {
-            MODE_BALANCED -> "medium"
-            MODE_LOSSLESS -> "veryslow"
-            else -> "slow"
+        val (preset, crf) = when (mode) {
+            MODE_RETRO_GRAIN -> "fast" to "13"
+            // Kayıpsızda ön ayar yalnızca hızı ve boyutu değiştirir, pikseller hep aynıdır.
+            MODE_LOSSLESS -> "superfast" to "0"
+            else -> "slow" to "14"
         }
         val out = mutableListOf("-c:v", "libx264", "-preset", preset, "-crf", crf)
         if (mode == MODE_RETRO_GRAIN) out += listOf("-tune", "grain")

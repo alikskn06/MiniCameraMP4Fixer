@@ -157,10 +157,19 @@ object AppState {
 
     fun context(): Context? = appContext
 
+    /** Önceki oturumdan kalan, henüz geri yüklenmemiş videolar (uygulama açılışında bir kez okunur). */
+    var recoverable by mutableStateOf<List<QueueRecovery.SavedEntry>>(emptyList())
+        private set
+    private var recoveryLoaded = false
+
     fun init(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
         settingsState = SettingsStore.load(ctx)
+        if (!recoveryLoaded) {
+            recoveryLoaded = true
+            recoverable = (CameraImport.recoverInterrupted(ctx) + QueueRecovery.load(ctx)).distinctBy { it.uri }
+        }
         val runner = FfmpegRunnerProvider.get(ctx)
         engineAvailable = runner.isAvailable()
         engineVersion = runner.version()
@@ -319,8 +328,13 @@ object AppState {
         }
     }
 
-    private fun addFound(context: Context, found: List<FoundVideo>) {
-        val items = found.map { f ->
+    /** Kameradan kopyalanan videoları kuyruğa ekler. */
+    fun addImported(context: Context, videos: List<FoundVideo>) = addFound(context.applicationContext, videos)
+
+    private fun addFound(context: Context, found: List<FoundVideo>) = onMain {
+        // Kuyrukta bekleyen video ikinci kez eklenmez; bitmiş olan yeniden eklenebilir.
+        val known = queue.filterNot { it.isFinished }.map { StorageHelper.sourceKey(it.uri) }.toMutableSet()
+        val items = found.filter { known.add(StorageHelper.sourceKey(it.uri)) }.map { f ->
             QueueItem(
                 id = nextId.getAndIncrement(),
                 uri = f.uri,
@@ -330,7 +344,12 @@ object AppState {
                 fileDate = StorageHelper.localDateTimeFromMillis(f.lastModifiedMs)
             )
         }
-        onMain { queue.addAll(items) }
+        if (items.isEmpty()) {
+            showMessage(UiMessage(R.string.msg_already_queued))
+            return@onMain
+        }
+        queue.addAll(items)
+        recoverable = recoverable.filter { StorageHelper.sourceKey(it.uri) !in known }
         persistQueue(context)
         showMessage(UiMessage(R.string.msg_added_count, listOf(items.size)))
         items.forEach { item -> scope.launch { probeItem(context, item) } }
@@ -406,7 +425,10 @@ object AppState {
 
     fun clearQueue() {
         if (isRunning) return
-        onMain { queue.clear() }
+        onMain {
+            queue.clear()
+            recoverable = emptyList()
+        }
         appContext?.let { persistQueue(it) }
     }
 
@@ -495,21 +517,13 @@ object AppState {
     // Kuyruk kurtarma (kalıcı izinli bekleyen URI'ler)
     // ------------------------------------------------------------------
 
-    /** Kurtarılabilir (henüz kuyrukta olmayan) kayıtlı URI'ler. */
-    fun recoverableEntries(context: Context): List<QueueRecovery.SavedEntry> {
-        val existing = queue.map { it.uri }.toSet()
-        return QueueRecovery.load(context).filter { it.uri !in existing }
-    }
-
     /** Kayıtlı bekleyen kuyruğu geri yükler; eklenen öğe sayısını döner. */
     fun restoreRecoveredQueue(context: Context): Int {
         if (isRunning) return 0
         val ctx = context.applicationContext
-        val entries = recoverableEntries(ctx)
-        if (entries.isEmpty()) {
-            QueueRecovery.clear(ctx)
-            return 0
-        }
+        val entries = recoverable
+        if (entries.isEmpty()) return 0
+        recoverable = emptyList()
         val items = entries.map { e ->
             QueueItem(
                 id = nextId.getAndIncrement(),
@@ -522,7 +536,6 @@ object AppState {
             )
         }
         onMain { queue.addAll(items) }
-        QueueRecovery.clear(ctx)
         items.forEach { item ->
             scope.launch {
                 if (item.lastModifiedMs <= 0L) restoreFileDate(ctx, item)
@@ -540,10 +553,6 @@ object AppState {
         updateItem(item.id) {
             it.copy(lastModifiedMs = modified, fileDate = StorageHelper.localDateTimeFromMillis(modified))
         }
-    }
-
-    fun clearRecoveredQueue(context: Context) {
-        QueueRecovery.clear(context)
     }
 
     // ------------------------------------------------------------------
@@ -584,7 +593,7 @@ object AppState {
      * Boş alan kontrolü burada yapılır, uyarı günlüğe ve snackbar'a düşer.
      */
     fun startConversion(context: Context): Boolean {
-        if (isRunning) return false
+        if (isRunning || CameraImport.isBusy) return false
         val ctx = context.applicationContext
         val runner = FfmpegRunnerProvider.get(ctx)
         engineAvailable = runner.isAvailable()
@@ -609,7 +618,9 @@ object AppState {
         isRunning = true
 
         val pendingBytes = queue.filter { it.status == ItemStatus.PENDING }.sumOf { it.sizeBytes }
-        val space = StorageHelper.checkFreeSpace(ctx, pendingBytes, settingsState.outputTreeUri)
+        // Kayıpsız çıktı kaynağın yaklaşık 6 katıdır
+        val outputFactor = if (settingsState.mode == ConversionSettings.MODE_LOSSLESS) 6L else 1L
+        val space = StorageHelper.checkFreeSpace(ctx, pendingBytes, settingsState.outputTreeUri, outputFactor)
         if (!space.ok) {
             if (space.fat32Risk) {
                 appendLog(LogLevel.WARN, ctx.getString(R.string.msg_fat32_warning))

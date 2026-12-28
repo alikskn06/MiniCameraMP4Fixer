@@ -2,7 +2,7 @@
 
 **Türkçe** · [English](README.en.md)
 
-**v1.1.0** · Mini / retro kameraların **.avi** (MJPEG/XviD + PCM/ADPCM) videolarını kalite, grain dokusu, EXIF/GPS ve tarih bilgilerini koruyarak her yerde açılan **MP4 (H.264 + AAC)** biçimine çeviren taşınabilir Windows uygulaması (TR) ve çevrimdışı Android uygulaması (TR/EN).
+**v1.2.0** · Mini / retro kameraların **.avi** (MJPEG/XviD + PCM/ADPCM) videolarını kalite, grain dokusu, EXIF/GPS ve tarih bilgilerini koruyarak her yerde açılan **MP4 (H.264 + AAC)** biçimine çeviren taşınabilir Windows uygulaması (TR) ve çevrimdışı Android uygulaması (TR/EN).
 
 > **Sorun:** Retro kameraların full-range (`yuvj420p`) `.avi` videoları Google Fotoğraflar, tarayıcılar ve Windows Medya Oynatıcı'da siyah ekran verir veya yüklenmez. Bu araç kırpma/ölçekleme yapmadan standart `H.264 + yuv420p (TV) + AAC` MP4 üretir.
 
@@ -20,13 +20,11 @@
 
 | Mod | Özet | GPU |
 | --- | --- | --- |
-| **Birebir Retro (-tune grain · CPU)** *(varsayılan)* | Grain dokusunu en sadık korur (`libx264` CRF 15, `slow`, High, `yuv420p`, `tv`; uyumlu H.264'ü kopyalar) | Hayır |
-| **Orijinal Doku — Hızlı (GPU)** | NVENC/AMF/QSV (cq/qp 14); GPU yoksa `libx264` CRF 14; uyumlu H.264'ü kopyalar | Evet |
-| **Akıllı Mod** | H.264 + `yuv420p` + çift boyut ise `-c:v copy`; değilse CRF 16, `slow` | Yeniden kodlamada |
-| **Maksimum Görsel Kalite** | Her zaman yeniden kodlar (CRF 14, `slow`) | Evet |
-| **Dengeli Boyut** | Her zaman yeniden kodlar (CRF 18, `medium`) | Evet |
-| **Matematiksel Kayıpsız (Arşiv)** | `libx264` CRF 0, `veryslow` (bazı oynatıcılar/Google Fotoğraflar açmayabilir) | Hayır |
-| **Sadece Kapsayıcı Değiştir (-c copy)** | Video kopyalanır (MJPEG/XviD Google Fotoğraflar'da siyah kalabilir) | Hayır |
+| **Retro — Aslına En Yakın** *(varsayılan)* | Her yerde açılır, kumlanmayı korur (`libx264` CRF 13, `fast`, `-tune grain`, High, `yuv420p`, `tv`); dosya ~2 kat | Hayır |
+| **Hızlı Retro — Aslına Çok Yakın** | Her yerde açılır, birkaç kat hızlı: NVENC/AMF/QSV (qp 14); GPU yoksa `libx264` CRF 14 | Evet |
+| **Kayıpsız Arşiv — Her Piksel Aynı** | Görüntü bit düzeyinde aynı (`libx264` CRF 0); dosya ~6 kat, Google Fotoğraflar ve bazı oynatıcılar açmayabilir | Hayır |
+
+> Zaten uyumlu H.264 olan videolar üç modda da yeniden kodlanmadan kopyalanır.
 
 *Ses:* AAC (Windows'ta MP3 de) kopyalanır; diğerleri AAC'ye çevrilir (mono 128k, stereo+ 192k; 32000/44100/48000 Hz korunur, diğerleri 44100 Hz).
 
@@ -35,10 +33,10 @@
 | Seçenek | Ne yapar | Ne zaman |
 | --- | --- | --- |
 | **Kapalı** *(varsayılan)* | Sese dokunmaz | Ses zaten iyiyse |
-| **Hafif** | Uğultu ve hışırtıyı hafifçe azaltır, ses yüksekliğini dengeler (`highpass` + `afftdn` + `loudnorm`) | Doğal ortam sesi önemliyse |
-| **Güçlü** | Tıkırtıları siler, gürültüyü güçlü temizler, konuşmayı öne çıkarır (`adeclick` + `highpass` + `afftdn` + `equalizer` + `loudnorm`) | Konuşma hışırtıya karışıyorsa; müzik ve ortam sesi zayıflayabilir |
+| **Hafif** | Takırtıları siler, uğultu ve hışırtıyı hafifçe azaltır, ses yüksekliğini dengeler (`highpass` + `afftdn` + `loudnorm`) | Doğal ortam sesi önemliyse |
+| **Güçlü** | Takırtı ve tıkları siler, gürültüyü güçlü temizler, konuşmayı öne çıkarır (`adeclick` + `highpass` + `afftdn` + `equalizer` + `loudnorm`) | Konuşma hışırtıya karışıyorsa; müzik ve ortam sesi zayıflayabilir |
 
-Gürültü seviyesi her videoda önce ölçülür ve temizleme ona göre ayarlanır. Düzeltme açıkken AAC ses de yeniden kodlanır. *Sadece Kapsayıcı Değiştir* modunda ve sessiz videolarda uygulanmaz.
+Her videonun gürültüsü önce 11 frekans bandında ölçülür ve temizleme ona göre ayarlanır. Kameraya dokunma takırtıları tek tek bulunur ve yalnızca o birkaç milisaniye kısılır. Düzeltme açıkken AAC ses de yeniden kodlanır. Sessiz videolarda uygulanmaz.
 
 ## Hızlı kullanım (Windows)
 
@@ -48,9 +46,10 @@ Gürültü seviyesi her videoda önce ölçülür ve temizleme ona göre ayarlan
 
 ## Android sürümü (`android/`)
 
-Kotlin + Jetpack Compose (Material 3, `minSdk 26`, `com.albus.minicameramp4fixer`) ile aynı 7 modu ve renk/tarih mantığını çevrimdışı çalıştırır (TR/EN arayüz, Releases'tan APK kurulur):
+Kotlin + Jetpack Compose (Material 3, `minSdk 26`, `com.albus.minicameramp4fixer`) ile aynı 3 modu ve renk/tarih mantığını çevrimdışı çalıştırır (TR/EN arayüz, Releases'tan APK kurulur):
 
 - **Dönüşüm & metadata:** GPU modunda `h264_mediacodec` (+ tek sefer `libx264` fallback). ExifTool yerine FFprobe + Kotlin RIFF/AVI okuyucu kullanılır.
+- **Kameradan Aktar:** USB kabloyla takılan kamerayı listeler, `DCIM` klasörünü bulup onay ister, tüm video ve fotoğrafları telefonda seçilen klasöre kopyalar ve SHA-256 ile doğrular. İsteğe bağlı: videoları kuyruğa alma, hemen dönüştürme, hepsi doğrulandıktan sonra kameradan silme (varsayılan kapalı) ve sistemin güvenli çıkarma sayfasını açma.
 - **Pratik özellikler:** `Kuyruk / Ayarlar / Günlük` sekmeleri, `Movies/MiniKameraMP4/` veya SAF/SD kart çıktı klasörü, Galeriden Paylaş, `± saat` / manuel tarih, FFmpeg komut önizleme + 5 sn test, sıralı adlandırma (`_1`, `_2`...), foreground service (API 35 `onTimeout`) ve isteğe bağlı doğrulama sonrası orijinali silme.
 - **Derleme:** `android/` klasörünü Android Studio'da açın, [ffmpegkit-maintained/ffmpeg](https://github.com/ffmpegkit-maintained/ffmpeg) `full-gpl` `.aar` dosyasını (`arm64-v8a` + `x86_64`) `android/app/libs/` içine koyun, Sync edin (`smart-exception-java:0.2.1` Maven Central'dan gelir) ve APK derleyin. AAR yoksa uygulama çökmez, motor devre dışı kalır.
 
@@ -77,7 +76,7 @@ python tests\test_command.py
 | SmartScreen uyarısı | İmzasız EXE için normaldir: **Daha fazla bilgi → Yine de çalıştır** |
 | Araçlar eksik / indirme engelli | Rozete tıklayıp kurun veya `ffmpeg.exe`/`ffprobe.exe` → `tools\ffmpeg\`, `exiftool.exe` + `exiftool_files\` → `tools\exiftool\` ([FFmpeg](https://www.gyan.dev/ffmpeg/builds/), [ExifTool](https://exiftool.org)) |
 | Tarih kayıyor / 2010 görünüyor | Tarih kaynağı **Akıllı** olsun, doğru saat dilimini seçin ve TZ düzeltmesini açık tutun |
-| Yavaş dönüşüm / büyük dosya | **Orijinal Doku (GPU)** veya **Dengeli Boyut** moduna geçin |
+| Yavaş dönüşüm / büyük dosya | **Hızlı Retro (GPU)** moduna geçin |
 
 ## Lisans
 

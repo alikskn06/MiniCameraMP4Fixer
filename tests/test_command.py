@@ -7,14 +7,16 @@ tarihleri ve çıktı yolu kuralları.
 from __future__ import annotations
 
 import datetime as dt
+import array
 import os
 import sys
 import tempfile
 import time
+import wave
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import media_engine, metadata as md, settings_store  # noqa: E402
+from core import knocks, media_engine, metadata as md, settings_store  # noqa: E402
 from core.file_times import FileTimes, read_times, write_times  # noqa: E402
 from core.media_engine import (  # noqa: E402
     MODE_ORDER,
@@ -23,7 +25,7 @@ from core.media_engine import (  # noqa: E402
     build_audio_filter,
     build_ffmpeg_command,
     is_video_copy_mode,
-    noise_profile_from_levels,
+    parse_noise_report,
     scan_folder,
     verify_output,
 )
@@ -105,12 +107,12 @@ def h264_aac_info(**overrides) -> MediaInfo:
 
 
 def test_mjpeg_pcm_odd_dimensions() -> None:
-    print("\n1) MJPEG + PCM + yuvj420p + tek piksel boyut (Akıllı Mod)")
+    print("\n1) MJPEG + PCM + yuvj420p + tek piksel boyut (Hızlı Retro)")
     info = mjpeg_pcm_info()
-    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/test.tmp.mp4", "ffmpeg.exe")
 
     check(flag_values(cmd, "-c:v") == ["libx264"], "video libx264 ile kodlanıyor")
-    check(flag_values(cmd, "-crf") == ["16"], "CRF 16")
+    check(flag_values(cmd, "-crf") == ["14"], "CRF 14")
     check(flag_values(cmd, "-preset") == ["slow"], "preset slow")
     check(flag_values(cmd, "-profile:v") == ["high"], "high profile")
     check(flag_values(cmd, "-pix_fmt") == ["yuv420p"], "pix_fmt yuv420p")
@@ -144,17 +146,17 @@ def test_mjpeg_pcm_odd_dimensions() -> None:
 
     print("\n2) PCM stereo 48 kHz")
     info = mjpeg_pcm_info(audio_channels=2, audio_sample_rate=48000)
-    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/test.tmp.mp4", "ffmpeg.exe")
     check(flag_values(cmd, "-b:a") == ["192k"], "stereo ses 192k")
     check(flag_values(cmd, "-ar") == [], "standart 48000 Hz korunuyor (-ar yok)")
 
     print("\n3) ADPCM 44100 Hz stereo ve ADPCM 8000 Hz mono")
     info = mjpeg_pcm_info(audio_codec="adpcm_ima_wav", audio_channels=2, audio_sample_rate=44100)
-    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/test.tmp.mp4", "ffmpeg.exe")
     check(flag_values(cmd, "-ar") == [] and flag_values(cmd, "-b:a") == ["192k"],
           "ADPCM 44100 Hz → AAC 192k, örnekleme korunuyor")
     info = mjpeg_pcm_info(audio_codec="adpcm_ms", audio_channels=1, audio_sample_rate=8000)
-    cmd = build_ffmpeg_command(info, "smart", "C:/out/test.tmp.mp4", "ffmpeg.exe")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/test.tmp.mp4", "ffmpeg.exe")
     check(flag_values(cmd, "-ar") == ["44100"] and flag_values(cmd, "-b:a") == ["128k"],
           "ADPCM 8000 Hz mono → AAC 128k 44100 Hz")
 
@@ -163,7 +165,7 @@ def test_silent_video() -> None:
     print("\n4) Sessiz video (has_audio=False)")
     info = mjpeg_pcm_info(has_audio=False, audio_codec="", audio_channels=0,
                           audio_sample_rate=0)
-    cmd = build_ffmpeg_command(info, "smart", "C:/out/silent.tmp.mp4", "ffmpeg.exe")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/silent.tmp.mp4", "ffmpeg.exe")
     check("-an" in cmd, "-an var")
     check("-map_metadata:s:a" not in cmd, "-map_metadata:s:a yok")
     check(flag_values(cmd, "-c:a") == [], "-c:a yok")
@@ -174,10 +176,10 @@ def test_silent_video() -> None:
 
 
 def test_h264_copy() -> None:
-    print("\n5) H.264 + AAC kopyalama (Akıllı Mod)")
+    print("\n5) H.264 + AAC kopyalama (Hızlı Retro)")
     info = h264_aac_info()
-    check(is_video_copy_mode(info, "smart") is True, "Akıllı Mod kopyalama kararı doğru")
-    cmd = build_ffmpeg_command(info, "smart", "C:/out/copy.tmp.mp4", "ffmpeg.exe")
+    check(is_video_copy_mode(info, "retro_fast") is True, "Hızlı Retro kopyalama kararı doğru")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/copy.tmp.mp4", "ffmpeg.exe")
     check(flag_values(cmd, "-c:v") == ["copy"], "-c:v copy")
     check(flag_values(cmd, "-c:a") == ["copy"], "-c:a copy")
     check(flag_values(cmd, "-crf") == [], "yeniden kodlama parametresi yok")
@@ -188,8 +190,8 @@ def test_h264_copy() -> None:
 
     print("\n6) H.264 tek piksel boyut → kopyalanmaz")
     info = h264_aac_info(width=1919)
-    check(is_video_copy_mode(info, "smart") is False, "tek piksel boyutta kopya yok")
-    cmd = build_ffmpeg_command(info, "smart", "C:/out/odd.tmp.mp4", "ffmpeg.exe")
+    check(is_video_copy_mode(info, "retro_fast") is False, "tek piksel boyutta kopya yok")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/odd.tmp.mp4", "ffmpeg.exe")
     check(flag_values(cmd, "-c:v") == ["libx264"], "libx264 ile yeniden kodlanıyor")
     check(flag_values(cmd, "-pix_fmt") == ["yuv420p"], "yuv420p")
 
@@ -204,27 +206,23 @@ def test_modes() -> None:
               f"mod={mode}: movflags")
         check(cmd.count("-map_metadata") == 1, f"mod={mode}: tek -map_metadata 0")
 
-    cmd = build_ffmpeg_command(info, "quality", "C:/out/x.mp4", "ffmpeg.exe")
-    check(flag_values(cmd, "-crf") == ["14"] and flag_values(cmd, "-preset") == ["slow"],
-          "Maksimum kalite: CRF 14 / preset slow")
-    cmd = build_ffmpeg_command(info, "balanced", "C:/out/x.mp4", "ffmpeg.exe")
-    check(flag_values(cmd, "-crf") == ["18"] and flag_values(cmd, "-preset") == ["medium"],
-          "Dengeli: CRF 18 / preset medium")
+    check(MODE_ORDER == ("retro_grain", "retro_fast", "lossless"), "yalnızca üç mod var")
+    copyable = h264_aac_info()
+    check(all(is_video_copy_mode(copyable, mode) and not is_video_copy_mode(copyable, mode, 90)
+              for mode in MODE_ORDER), "uyumlu H.264 her modda kopyalanıyor, döndürmede kodlanıyor")
     cmd = build_ffmpeg_command(info, "lossless", "C:/out/x.mp4", "ffmpeg.exe")
-    check(flag_values(cmd, "-crf") == ["0"] and flag_values(cmd, "-preset") == ["veryslow"],
-          "Kayıpsız: CRF 0 / preset veryslow")
+    check(flag_values(cmd, "-crf") == ["0"] and flag_values(cmd, "-preset") == ["superfast"],
+          "Kayıpsız: CRF 0 / preset superfast")
     vf_lossless = " ".join(flag_values(cmd, "-vf"))
+    cmd = build_ffmpeg_command(info, "retro_grain", "C:/out/x.mp4", "ffmpeg.exe")
+    check(flag_values(cmd, "-crf") == ["13"] and flag_values(cmd, "-preset") == ["fast"]
+          and flag_values(cmd, "-tune") == ["grain"], "Retro: CRF 13 / fast / grain")
+    cmd = build_ffmpeg_command(info, "retro_fast", "C:/out/x.mp4", "ffmpeg.exe",
+                               hw_encoder="h264_nvenc")
+    check(flag_values(cmd, "-rc") == ["constqp"] and flag_values(cmd, "-qp") == ["14"],
+          "Hızlı Retro NVENC: sabit QP 14")
     check("in_range=full" not in vf_lossless, "CRF 0'da full-range ölçeklemesi yok")
     check("pad=ceil(iw/2)*2:ceil(ih/2)*2" in vf_lossless, "CRF 0'da tek piksel pad var")
-
-    cmd = build_ffmpeg_command(info, "container", "C:/out/x.mp4", "ffmpeg.exe")
-    check(flag_values(cmd, "-c:v") == ["copy"], "Kapsayıcı modu: -c:v copy")
-    check(flag_values(cmd, "-c:a") == ["aac"], "Kapsayıcı modu: PCM ses AAC'ye çevriliyor")
-    info_aac = h264_aac_info()
-    cmd = build_ffmpeg_command(info_aac, "container", "C:/out/x.mp4", "ffmpeg.exe")
-    check(flag_values(cmd, "-c:v") == ["copy"] and flag_values(cmd, "-c:a") == ["copy"],
-          "Kapsayıcı modu: H.264 + AAC tamamen kopyalanıyor")
-    check(flag_values(cmd, "-vf") == [], "Kapsayıcı modu: filtre yok")
 
 
 def test_metadata_helpers() -> None:
@@ -377,47 +375,101 @@ def test_file_times() -> None:
             pass
 
 
+# Gerçek bir mini kameradan ölçülen gürültü (AudioRepairTest.kt ile aynı değerler)
+CAMERA_NOISE = NoiseProfile((-41.7, -40.3, -41.2, -41.5, -42.7, -42.0, -41.3, -42.5,
+                             -50.7, -62.9, -67.9), 19.0)
+CAMERA_BANDS = "22|23|20|18|15|14|13|10|0|-14|-24|-24|-24|-24|-24"
+
+
+def knock_levels():
+    """-60 dB zemin; 100-103 takırtı, 300-339 uzun "ş" sesi, 500 zayıf, 700/702 bitişik."""
+    levels = [-60.0] * 1000
+    levels[100:104] = [-10.0] * 4
+    levels[300:340] = [-20.0] * 40
+    levels[500] = -39.0
+    levels[700] = levels[702] = -15.0
+    return levels
+
+
+def test_knocks() -> None:
+    print("\n17) Takırtı temizleme")
+    found = knocks.find_knocks(knock_levels())
+    check(found == [(99, 105), (699, 704)], "kısa patlamalar bulunuyor, uzun sesler korunuyor")
+    check(knocks.find_knocks([]) == [], "boş kayıtta takırtı yok")
+    quiet, loud = b"\0" * 64, b"\0\x80" * 32
+    levels = knocks.frame_levels(quiet + loud + b"\0")
+    check(len(levels) == 2 and levels[0] < -99 and abs(levels[1]) < 0.01, "kare seviyeleri doğru")
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "g.wav")
+        knocks.write_gain(path, [(10, 12)], 20, start=0.01)
+        with wave.open(path) as handle:
+            curve = array.array("h", handle.readframes(handle.getnframes()))
+        check(len(curve) == 20 * 8 - 40 + 5 * 4000 and curve[40] == curve[55] == 32767
+              and curve[33] == curve[62] == 0 and 0 < curve[36] < 32767,
+              "kısma eğrisi doğru yerde ve yumuşak geçişli")
+    check(knocks.escape_filter_path("C:\\a'b [1].wav") == "C\\\\:/a\\\\\\'b \\[1\\].wav",
+          "filtre içindeki dosya yolu kaçışlı")
+    chain = build_audio_filter("light", CAMERA_NOISE, "g.wav")
+    check(chain.startswith("aresample=48000,acrossover=") and "amovie=g.wav" in chain
+          and chain.index("amix") < chain.index("afftdn"), "takırtı gürültüden önce temizleniyor")
+    check("amovie" not in build_audio_filter("off", CAMERA_NOISE, "g.wav"), "kapalıyken uygulanmıyor")
+    h264 = h264_aac_info()
+    check(media_engine.is_video_copy_mode(h264, "lossless")
+          and media_engine.estimate_output_bytes(h264, "lossless") == 0,
+          "birebir mod uyumlu H.264'ü kopyalıyor")
+    check(media_engine.estimate_output_bytes(mjpeg_pcm_info(), "lossless") > 0
+          and media_engine.DEFAULT_MODE == MODE_ORDER[0] == "retro_grain", "varsayılan mod her yerde açılan Retro")
+
+
+def noise_report(levels) -> str:
+    """Her pencerede bütün bantları aynı seviyede olan örnek tarama çıktısı."""
+    return "\n".join(f"lavfi.astats.{band}.RMS_level={level}"
+                     for level in levels for band in range(1, 12))
+
+
 def test_audio_levels() -> None:
     print("\n11) Ses düzeltme seviyeleri")
     info = h264_aac_info()
     tail = "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=async=1:first_pts=0"
-    cmd = build_ffmpeg_command(info, "smart", "x.mp4")
+    cmd = build_ffmpeg_command(info, "retro_fast", "x.mp4")
     check(flag_values(cmd, "-c:a") == ["copy"] and "-af" not in cmd,
           "varsayılan kapalı: AAC ses kopyalanıyor")
 
-    noise = NoiseProfile(floor_db=-40.0, loud_db=-20.0)
-    cmd = build_ffmpeg_command(info, "smart", "x.mp4", audio_level="light", noise=noise)
+    noise = CAMERA_NOISE
+    cmd = build_ffmpeg_command(info, "retro_fast", "x.mp4", audio_level="light", noise=noise)
     check(flag_values(cmd, "-c:v") == ["copy"] and flag_values(cmd, "-c:a") == ["aac"],
           "hafif: video kopyalanırken ses yeniden kodlanıyor")
     check(flag_values(cmd, "-af") == [
-        "highpass=f=80,afftdn=nr=12:nf=-35.0:rf=-47.0,asetpts=PTS-0.025/TB," + tail],
+        "highpass=f=100,highpass=f=100,aresample=48000,afftdn=nr=12:nf=-33:rf=-80:nt=custom:"
+        f"bn={CAMERA_BANDS},asetpts=PTS-0.025/TB," + tail],
         "hafif zincir doğru")
     check(flag_values(cmd, "-ar") == ["48000"], "loudnorm sonrası örnekleme sabitleniyor")
     check(build_audio_filter("strong", noise) == (
-        "adeclick,highpass=f=100,highpass=f=100,afftdn=nr=30:nf=-32.0:rf=-62.0,"
-        "asetpts=PTS-0.025/TB,equalizer=f=2800:t=q:w=0.9:g=3," + tail), "güçlü zincir doğru")
+        "adeclick,highpass=f=100,highpass=f=100,aresample=48000,afftdn=nr=24:nf=-30:rf=-80:"
+        f"nt=custom:bn={CAMERA_BANDS},asetpts=PTS-0.025/TB,equalizer=f=2800:t=q:w=0.9:g=3," + tail), "güçlü zincir doğru")
     check("nf=-40:tn=1" in build_audio_filter("strong"),
           "ölçüm yoksa gürültü izleme kullanılıyor")
-    check("nf=-29.0" in build_audio_filter("strong", NoiseProfile(-30.0, -29.0)),
+    check("nf=-42:" in build_audio_filter("strong", NoiseProfile((-60.0,) * 11, 1.5)),
           "sürekli sesli kayıtta gürültü tabanı fazla yükseltilmiyor")
-    check("nf=-20.0" in build_audio_filter("strong", NoiseProfile(-10.0, -2.0))
-          and "nf=-80.0" in build_audio_filter("light", NoiseProfile(-84.9, -84.9)),
+    check("nf=-20:" in build_audio_filter("strong", NoiseProfile((-10.0,) * 11))
+          and "nf=-80:" in build_audio_filter("light", NoiseProfile((-100.0,) * 11)),
           "gürültü tabanı afftdn sınırlarında kalıyor")
-    cmd = build_ffmpeg_command(info, "container", "x.mp4", audio_level="strong")
-    check(flag_values(cmd, "-c:a") == ["copy"], "remux modunda ses düzeltme uygulanmıyor")
     silent = mjpeg_pcm_info(has_audio=False)
-    cmd = build_ffmpeg_command(silent, "smart", "x.mp4", audio_level="strong")
+    cmd = build_ffmpeg_command(silent, "retro_fast", "x.mp4", audio_level="strong")
     check("-an" in cmd and "-af" not in cmd, "sessiz videoda ses filtresi yok")
 
-    profile = noise_profile_from_levels([-120.0] * 50 + [-50.0] * 20 + [-20.0] * 20)
-    check(profile == NoiseProfile(-50.0, -20.0), "dijital sessizlik ölçüme katılmıyor")
-    check(noise_profile_from_levels([-120.0] * 50) is None, "tam sessiz kayıtta profil yok")
+    profile = parse_noise_report(
+        noise_report(["-inf"] * 50 + [-50.0] * 20 + [-20.0] * 20))
+    check(profile is not None and profile.floors == (-50.0,) * 11
+          and round(profile.spread, 3) == 30.0, "dijital sessizlik ölçüme katılmıyor")
+    check(parse_noise_report(noise_report(["-inf"] * 50)) is None, "tam sessiz kayıtta profil yok")
+
 
 
 def test_metadata_privacy() -> None:
     print("\n12) Metadata aktarımı kapalı / tarih argümanları")
     info = mjpeg_pcm_info(tags={"artist": "Ali", "location": "+41.0+029.0/"})
-    cmd = build_ffmpeg_command(info, "smart", "x.mp4", copy_metadata=False,
+    cmd = build_ffmpeg_command(info, "retro_fast", "x.mp4", copy_metadata=False,
                                google_photos_tz_fix=False,
                                resolved_date=dt.datetime(2024, 1, 2, 3, 4, 5),
                                tz_offset="+03:00")
@@ -428,7 +480,7 @@ def test_metadata_privacy() -> None:
     check("creation_time=2024-01-02T00:04:05.000000Z" in joined, "tarih yine de UTC yazılıyor")
     check(flag_values(cmd, "-movflags") == ["+faststart"], "TZ düzeltmesi kapalı → klasik atomlar")
 
-    cmd = build_ffmpeg_command(info, "smart", "x.mp4", write_date_tag=False,
+    cmd = build_ffmpeg_command(info, "retro_fast", "x.mp4", write_date_tag=False,
                                resolved_date=dt.datetime(2024, 1, 2, 3, 4, 5))
     check("date=" in flag_values(cmd, "-metadata"),
           "ExifTool varken saatsiz 'date' etiketi yazılmıyor")
@@ -520,9 +572,11 @@ def test_noise_scan_process() -> None:
         media_engine.popen_hidden = lambda _cmd: original([sys.executable, "-c", code])
 
     try:
-        fake("for i in range(20): print(f'lavfi.astats.Overall.RMS_level={-60 + i}.0')")
+        fake("for i in range(20):\n for b in range(1, 12): "
+             "print(f'lavfi.astats.{b}.RMS_level={-60 + i}.0')")
         noise = media_engine.measure_noise("x.avi")
-        check(noise == NoiseProfile(-58.0, -42.0), "ölçüm çıktısı okunuyor")
+        check(noise is not None and noise.floors == (-58.0,) * 11
+              and round(noise.spread, 3) == 16.0, "ölçüm çıktısı okunuyor")
         fake("import time; time.sleep(30)")
         started = time.time()
         noise = media_engine.measure_noise("x.avi", on_start=lambda proc: proc.terminate())
@@ -549,6 +603,7 @@ def main() -> int:
     test_verify_rotation()
     test_settings_store()
     test_noise_scan_process()
+    test_knocks()
 
     print("\n" + "=" * 70)
     if FAILED:

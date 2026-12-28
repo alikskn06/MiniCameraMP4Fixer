@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from . import media_engine, metadata as md
+from . import knocks, media_engine, metadata as md
 from .file_times import copy_times
 from .media_engine import MediaEngineError, MediaInfo
 
@@ -52,7 +52,7 @@ THUMB_DIR_NAME = "thumbs"
 class JobSettings:
     """Bir dönüştürme oturumunun tüm ayarları."""
 
-    mode: str = "smart"
+    mode: str = media_engine.DEFAULT_MODE
     output_dir: str = ""            # boş → kaynak klasör içinde "MP4_Duzeltildi"
     timezone: str = "system"
     parallel: int = 1
@@ -404,6 +404,8 @@ class ConversionManager:
                 self._cleanup_tmp(job)
                 self._set_status(job, STATUS_ERROR, f"Beklenmeyen hata: {exc}")
                 self._log(f"[{job.file_name}] beklenmeyen hata: {exc}", "error")
+            finally:
+                self._remove_file(self._knock_gain_path(job))
 
     # ------------------------- işlem hattı ------------------------- #
 
@@ -448,10 +450,8 @@ class ConversionManager:
 
             job.copy_mode = media_engine.is_video_copy_mode(
                 info, settings.mode, settings.rotate)
-            if settings.rotate and settings.mode == "container":
-                self._log("  Uyarı: Kopyalama (remux) modunda döndürme uygulanamaz; "
-                          "video olduğu gibi kopyalanıyor.", "warn")
-            noise = self._measure_noise(job, info, settings)
+            self._warn_low_disk_space(job, info, settings)
+            noise, knock_gain = self._scan_audio(job, info, settings)
             if self._cancel.is_set():
                 raise MediaEngineError("İptal edildi")
 
@@ -460,6 +460,7 @@ class ConversionManager:
                 rotate=settings.rotate,
                 audio_level=settings.audio_level,
                 noise=noise,
+                knock_gain=knock_gain,
                 copy_metadata=settings.transfer_exif,
                 google_photos_tz_fix=settings.fix_google_tz,
                 **self._date_arguments(job, settings),
@@ -555,15 +556,31 @@ class ConversionManager:
 
     # ------------------------- metadata ------------------------- #
 
-    def _measure_noise(self, job: Job, info: MediaInfo,
-                       settings: JobSettings) -> Optional[media_engine.NoiseProfile]:
-        """Ses düzeltme açıksa kaynağın gürültü tabanını ölçer ve loga yazar."""
+    @staticmethod
+    def _knock_gain_path(job: Job) -> str:
+        """Takırtı kısma eğrisinin geçici dosyası (iş bitince silinir)."""
+        return os.path.join(tempfile.gettempdir(), f"mkfix_takirti_{os.getpid()}_{job.id}.wav")
+
+    def _warn_low_disk_space(self, job: Job, info: MediaInfo, settings: JobSettings) -> None:
+        """Kayıpsız çıktı çok büyüktür; yer yetmeyecek gibiyse önceden uyarır."""
+        needed = media_engine.estimate_output_bytes(info, settings.mode, settings.rotate)
+        try:
+            free = shutil.disk_usage(os.path.dirname(job.output_path)).free
+        except OSError:
+            return
+        if needed > free:
+            self._log(f"  Uyarı: {job.file_name} için yaklaşık {needed / 1e9:.1f} GB gerekiyor, "
+                      f"diskte {free / 1e9:.1f} GB boş yer var.", "warn")
+
+    def _scan_audio(self, job: Job, info: MediaInfo, settings: JobSettings,
+                    ) -> Tuple[Optional[media_engine.NoiseProfile], str]:
+        """Ses düzeltme açıksa gürültü tabanını ve takırtıları ölçer, loga yazar.
+
+        (gürültü profili, takırtı eğrisi dosyası) döndürür; takırtı yoksa dosya boştur.
+        """
         level = media_engine.normalize_audio_level(settings.audio_level)
         if level == "off" or not info.has_audio:
-            return None
-        if settings.mode == "container":
-            self._log("  Not: Kopyalama (remux) modunda ses düzeltme uygulanmaz.", "warn")
-            return None
+            return None, ""
         self._set_status(job, STATUS_ANALYZING, "Ses gürültüsü ölçülüyor…")
         running: List[subprocess.Popen] = []
 
@@ -574,20 +591,29 @@ class ConversionManager:
             if self._cancel.is_set():
                 proc.terminate()
 
+        found: List[knocks.Knock] = []
+        frames = 0
         try:
             noise = media_engine.measure_noise(job.source_path, settings.ffmpeg_path,
                                                on_start=register)
+            if not self._cancel.is_set():
+                found, frames = media_engine.scan_knocks(job.source_path, settings.ffmpeg_path,
+                                                         on_start=register)
         finally:
             with self._lock:
                 for proc in running:
                     self._procs.remove(proc)
         if self._cancel.is_set():
-            return None
+            return None, ""
+        gain_path = ""
+        if found:
+            gain_path = self._knock_gain_path(job)
+            knocks.write_gain(gain_path, found, frames)
         label = "güçlü" if level == "strong" else "hafif"
         detail = (f"gürültü tabanı {noise.floor_db:.0f} dB" if noise
                   else "gürültü tabanı ölçülemedi, otomatik izleme kullanılıyor")
-        self._log(f"  {job.file_name}: ses düzeltme {label} ({detail})")
-        return noise
+        self._log(f"  {job.file_name}: ses düzeltme {label} ({detail}, {len(found)} takırtı)")
+        return noise, gain_path
 
     @staticmethod
     def _pick_date(job: Job, settings: JobSettings) -> Optional[md.DateCandidate]:

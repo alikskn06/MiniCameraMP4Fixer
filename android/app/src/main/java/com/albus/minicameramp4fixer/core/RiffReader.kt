@@ -13,6 +13,7 @@ data class RiffInfo(
     val width: Int = 0,
     val height: Int = 0,
     val fps: Double = 0.0,
+    val durationMs: Long = 0L,
     val audioFormatTag: Int = 0,
     val audioCodec: String = "",
     val channels: Int = 0,
@@ -122,6 +123,7 @@ object RiffReader {
         var width = 0
         var height = 0
         var fps = 0.0
+        var durationMs = 0L
         var audioFormatTag = 0
         var channels = 0
         var sampleRate = 0
@@ -138,6 +140,7 @@ object RiffReader {
                 width = width,
                 height = height,
                 fps = fps,
+                durationMs = durationMs,
                 audioFormatTag = audioFormatTag,
                 audioCodec = audioCodec,
                 channels = channels,
@@ -235,13 +238,18 @@ object RiffReader {
             val rate = leInt(data, 24)
             if (scale > 0 && rate > 0) {
                 val fps = rate.toDouble() / scale.toDouble()
-                if (fps in 1.0..240.0) state.fps = fps
+                if (fps in 1.0..240.0) {
+                    state.fps = fps
+                    val frames = leInt(data, 32).toLong() and 0xFFFFFFFFL
+                    state.durationMs = (frames * 1000.0 / fps).toLong()
+                }
             }
         }
     }
 
     private fun parseStreamFormat(data: ByteArray, state: ParseState) {
-        if (data.size < 18) return
+        // PCM ses başlığı (WAVEFORMAT) 16 bayttır; mini kameralar bu kısa biçimi yazar.
+        if (data.size < 16) return
         if (state.streamType == "vids") {
             if (data.size < 20) return
             val w = leInt(data, 4)

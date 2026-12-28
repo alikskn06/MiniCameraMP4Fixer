@@ -131,12 +131,6 @@ private fun LogRow(entry: LogEntry) {
 
 @Composable
 private fun SummaryCard(summary: ConversionSummary) {
-    val context = LocalContext.current
-    val deltaPercent: Int = if (summary.sourceBytes > 0) {
-        (((summary.outputBytes - summary.sourceBytes).toDouble() / summary.sourceBytes.toDouble()) * 100.0).toInt()
-    } else {
-        0
-    }
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -156,15 +150,9 @@ private fun SummaryCard(summary: ConversionSummary) {
                 MkBadge("${summary.cancelled} ${stringResource(R.string.summary_cancelled)}", BadgeTone.WARNING)
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(
-                    R.string.summary_total_size,
-                    formatBytes(context, summary.sourceBytes),
-                    formatBytes(context, summary.outputBytes),
-                    deltaPercent
-                ),
-                style = MaterialTheme.typography.bodySmall
-            )
+            if (summary.success > 0) {
+                Text(text = totalSizeText(summary), style = MaterialTheme.typography.bodySmall)
+            }
             Text(
                 text = stringResource(R.string.summary_elapsed, MetadataHelper.formatDuration(summary.elapsedMs)),
                 style = MaterialTheme.typography.bodySmall,

@@ -5,6 +5,7 @@ import com.albus.minicameramp4fixer.core.BuildPlan
 import com.albus.minicameramp4fixer.core.ConversionSettings
 import com.albus.minicameramp4fixer.core.MediaEngine
 import com.albus.minicameramp4fixer.core.MediaInfo
+import com.albus.minicameramp4fixer.core.MetadataHelper
 import com.albus.minicameramp4fixer.core.NoiseProfile
 import com.albus.minicameramp4fixer.core.StorageHelper
 import org.junit.Assert.assertEquals
@@ -39,7 +40,7 @@ class BuildArgsTest {
 
     @Test
     fun audioRepairReencodesEvenAac() {
-        val noise = NoiseProfile(-50.0, -20.0)
+        val noise = NoiseProfile(List(AudioRepair.NOISE_BANDS) { -50.0 })
         val plan = plan(
             ConversionSettings(audioLevel = AudioRepair.LEVEL_STRONG), source.copy(audioCodec = "aac"), noise
         )
@@ -50,9 +51,53 @@ class BuildArgsTest {
     }
 
     @Test
-    fun containerModeAndSilentVideoSkipAudioRepair() {
+    fun cpuModesUseSharedPresets() {
+        val grain = plan(ConversionSettings(mode = ConversionSettings.MODE_RETRO_GRAIN))
+        assertEquals(listOf("13", "fast", "grain"), listOf("-crf", "-preset", "-tune").map { grain.valueOf(it) })
+        val lossless = plan(ConversionSettings(mode = ConversionSettings.MODE_LOSSLESS))
+        assertEquals(listOf("0", "superfast", null), listOf("-crf", "-preset", "-profile:v").map { lossless.valueOf(it) })
+    }
+
+    /** Kayıpsız çıktı tam aralıkta (yuvj420p) kalır; bu bir doğrulama hatası değildir. */
+    @Test
+    fun fullRangeOutputIsAcceptedOnlyInLossless() {
+        val output = MediaInfo(videoCodec = "h264", width = 640, height = 480, pixFmt = "yuvj420p")
+        fun issues(mode: String) = MetadataHelper.verifyOutput(
+            plan(ConversionSettings(mode = mode)), MediaInfo(), output, 1L, false
+        )
+        assertTrue(issues(ConversionSettings.MODE_LOSSLESS).isEmpty())
+        assertEquals(1, issues(ConversionSettings.MODE_RETRO_GRAIN).size)
+    }
+
+    @Test
+    fun threeModesWithRetroDefaultCopyCompatibleH264() {
+        val modes = listOf(
+            ConversionSettings.MODE_RETRO_GRAIN, ConversionSettings.MODE_RETRO_FAST, ConversionSettings.MODE_LOSSLESS
+        )
+        assertEquals(modes, MediaEngine.ALL_MODES)
+        assertEquals(modes, MediaEngine.MODE_METAS.map { it.id })
+        assertEquals(modes.first(), ConversionSettings().mode)
+        val h264 = source.copy(videoCodec = "h264", pixFmt = "yuv420p")
+        modes.forEach { mode ->
+            assertFalse(plan(ConversionSettings(mode = mode)).copyVideo)
+            assertTrue(plan(ConversionSettings(mode = mode), h264).copyVideo)
+        }
+    }
+
+    @Test
+    fun savedRemovedModesFallBackToRemainingOnes() {
+        MediaEngine.ALL_MODES.forEach { assertEquals(it, ConversionSettings.normalizeMode(it)) }
+        listOf("smart", "quality", "balanced").forEach {
+            assertEquals(ConversionSettings.MODE_RETRO_FAST, ConversionSettings.normalizeMode(it))
+        }
+        listOf("container", null, "x").forEach {
+            assertEquals(ConversionSettings.MODE_RETRO_GRAIN, ConversionSettings.normalizeMode(it))
+        }
+    }
+
+    @Test
+    fun silentVideoSkipsAudioRepair() {
         val strong = ConversionSettings(audioLevel = AudioRepair.LEVEL_STRONG)
-        assertFalse(plan(strong.copy(mode = ConversionSettings.MODE_CONTAINER)).enhanceAudio)
         val silent = plan(strong, source.copy(hasAudio = false))
         assertFalse(silent.enhanceAudio)
         assertFalse(silent.args.contains("-af"))

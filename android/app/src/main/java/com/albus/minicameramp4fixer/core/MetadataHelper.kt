@@ -291,7 +291,10 @@ object MetadataHelper {
         ) {
             issues += VerifyIssue.Codec(plan.expectedVideoCodec, output.videoCodec)
         }
-        if (plan.expectYuv420p && output.pixFmt.isNotBlank() &&
+        // Kayıpsız mod kaynağın tam renk aralığını korur; FFmpeg bunu yuvj420p diye adlandırır.
+        val fullRangeOk = plan.expectColorRange.isBlank() && !plan.usedMediacodec &&
+            output.pixFmt.equals("yuvj420p", ignoreCase = true)
+        if (plan.expectYuv420p && output.pixFmt.isNotBlank() && !fullRangeOk &&
             !output.pixFmt.equals("yuv420p", ignoreCase = true)
         ) {
             issues += VerifyIssue.PixFmt("yuv420p", output.pixFmt)
